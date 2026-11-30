@@ -23,7 +23,6 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
-import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
@@ -67,12 +66,11 @@ class FeedWidget : AppWidgetProvider() {
         fun draw(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val account = Widgets.account(context)
             // Each post fills in its own nostr: link, so the template must stay changeable.
-            val mutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
             val post = Intent(context, MainActivity::class.java)
                 .setAction(Intent.ACTION_VIEW)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(Notifier.EXTRA_ACCOUNT, account)
-            val template = PendingIntent.getActivity(context, REQUEST_POST, post, PendingIntent.FLAG_UPDATE_CURRENT or mutable)
+            val template = PendingIntent.getActivity(context, REQUEST_POST, post, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
             for (id in ids) {
                 val views = RemoteViews(context.packageName, R.layout.widget_feed)
                 // A data address of its own per widget, or Android hands every widget the same list.

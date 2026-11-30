@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Home screen widget colours. Android 12 and later follow the wallpaper colours. -->
+<!-- Home screen widget colours, from the wallpaper like the app's own. -->
 <resources>
-    <color name="widget_background">#F7F2FA</color>
-    <color name="widget_on">#1D1B20</color>
-    <color name="widget_muted">#49454F</color>
-    <color name="widget_accent">#E8DEF8</color>
-    <color name="widget_on_accent">#1D192B</color>
-    <color name="widget_accent_strong">#5012B0</color>
-    <color name="widget_divider">#1F1D1B20</color>
+    <color name="widget_background">@android:color/system_neutral1_50</color>
+    <color name="widget_on">@android:color/system_neutral1_900</color>
+    <color name="widget_muted">@android:color/system_neutral2_700</color>
+    <color name="widget_accent">@android:color/system_accent1_100</color>
+    <color name="widget_on_accent">@android:color/system_accent1_900</color>
+    <color name="widget_accent_strong">@android:color/system_accent1_600</color>
+    <color name="widget_divider">#1F000000</color>
 </resources>
