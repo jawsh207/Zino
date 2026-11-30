@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "app.struthio.nostr"
-        minSdk = 26
+        minSdk = 35
         targetSdk = 36
         versionCode = System.getenv("STRUTHIO_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = System.getenv("STRUTHIO_VERSION_NAME") ?: "0.1.0"

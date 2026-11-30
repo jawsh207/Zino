@@ -1,6 +1,6 @@
 # Zino
 
-A small, fast Nostr client for Android, built with Kotlin and Jetpack Compose in Material 3 Expressive. Colors come from the system.
+A small, fast Nostr client for Android, built with Kotlin and Jetpack Compose in Material 3 Expressive. Colors come from the system. Needs Android 15 or later.
 
 The name comes from *struzzino*, Italian for a baby ostrich, cut down to its last four letters. Say it ZEE-no.
 

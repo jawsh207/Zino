@@ -9,7 +9,6 @@ import app.struthio.nostr.str
 import app.struthio.nostr.R
 import app.struthio.nostr.Shortcuts
 import android.Manifest
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -216,7 +215,7 @@ fun App(core: Core, deepLink: MutableStateFlow<String?>) {
         BackHandler(nav.stack.isEmpty() && pager.targetPage != 0) { scope.launch { pager.animateScrollToPage(0) } }
         val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
         LaunchedEffect(Unit) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !core.prefs.getBoolean("asked_notifications", false)) {
+            if (!core.prefs.getBoolean("asked_notifications", false)) {
                 core.prefs.edit().putBoolean("asked_notifications", true).apply()
                 askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             }

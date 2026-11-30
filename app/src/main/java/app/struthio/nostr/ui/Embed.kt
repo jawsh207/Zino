@@ -10,7 +10,6 @@ import app.struthio.nostr.R
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.pm.ActivityInfo
-import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -145,7 +144,7 @@ private fun EmbedPlayer(embed: VideoEmbed) {
         callback.onCustomViewHidden()
         // Back to the app's own portrait lock.
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        if (Build.VERSION.SDK_INT >= 30) activity?.window?.insetsController?.show(WindowInsets.Type.systemBars())
+        activity?.window?.insetsController?.show(WindowInsets.Type.systemBars())
     }
 
     BackHandler(fullscreen != null) { leaveFullscreen() }
@@ -202,7 +201,7 @@ private fun EmbedPlayer(embed: VideoEmbed) {
                         decor.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                         fullscreen = view to callback
                         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        if (Build.VERSION.SDK_INT >= 30) activity.window.insetsController?.hide(WindowInsets.Type.systemBars())
+                        activity.window.insetsController?.hide(WindowInsets.Type.systemBars())
                     }
 
                     /** The player left full screen. */
