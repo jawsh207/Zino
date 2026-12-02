@@ -56,6 +56,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | 65 | Relay lists and the outbox model |
 | 78 | Settings that follow your account to other devices, encrypted to yourself |
 | 77 | Negentropy: catching up on messages and notifications by comparing lists with relays |
+| 84 | Highlights in feeds, with the post, article or page they came from |
 | 88 | Polls |
 | 92 | Media attachments, with blurred previews while pictures load |
 | B7 | Blossom uploads and media server lists |

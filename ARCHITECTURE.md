@@ -110,6 +110,8 @@ The rules for reading a post are in `core/`:
 - `Posts.kt` reads picture posts, video posts, articles and note subjects (NIP-14). A reply to a note with a subject keeps it, with "Re: " in front.
 - `Markdown.kt` reads article text.
 
+Highlights (NIP-84) show in feeds like posts: what the highlighter said, the marked passage beside a bar, and the post or article it came from as a quote card, or a link to the web page. Replies to them are comments (NIP-22).
+
 Pictures in a post show as a grid (`ImageGrid` in `ui/Note.kt`): one on its own, two side by side, three as one large and two small, four or more two by two, with a "+N" tile in feeds. Links with no file ending and a long hash-like name, as Blossom servers give, are checked once for their type when link previews are on, and shown as pictures if they are.
 
 The screens that draw posts are `ui/Note.kt` (every post card), `ui/Thread.kt` (a post and its replies), `ui/Article.kt`, `ui/Poll.kt`, `ui/Invoice.kt`, `ui/Embed.kt` and `ui/Viewer.kt`.

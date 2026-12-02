@@ -1,7 +1,7 @@
 /*
  * How a post looks everywhere: its header, its subject (NIP-14), its text with working links,
- * mentions and custom emoji, its pictures, videos, polls, invoices and quoted posts, a content
- * warning when there is one, and the buttons to reply, boost, react and zap.
+ * mentions and custom emoji, its pictures, videos, polls, invoices and quoted posts, highlights
+ * (NIP-84), a content warning when there is one, and the buttons to reply, boost, react and zap.
  */
 package app.struthio.nostr.ui
 
@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -70,6 +71,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,6 +98,7 @@ import app.struthio.nostr.core.videoThumbnails
 import app.struthio.nostr.core.pictures
 import app.struthio.nostr.core.titleOf
 import app.struthio.nostr.core.subjectOf
+import app.struthio.nostr.core.highlightOf
 import app.struthio.nostr.core.videoPost
 import app.struthio.nostr.core.parseContent
 import app.struthio.nostr.core.parsePoll
@@ -254,7 +257,49 @@ fun NoteBody(event: Event, detail: Boolean = false, inQuote: Boolean = false) {
         if (detail) ArticleBody(event) else ArticleCard(event, inQuote)
         return
     }
+    if (event.kind == Kind.HIGHLIGHT) {
+        HighlightBody(event, detail, inQuote)
+        return
+    }
     NoteContent(event, detail, inQuote)
+}
+
+/**
+ * A highlight (NIP-84): what the highlighter said, the marked passage beside a bar, and where it's
+ * from, as a quoted post or a link to the web page.
+ */
+@Composable
+private fun HighlightBody(event: Event, detail: Boolean, inQuote: Boolean) {
+    val context = LocalContext.current
+    val highlight = remember(event.id) { highlightOf(event) }
+    val style = if (inQuote) TextStyle(fontSize = 14.sp, lineHeight = 20.sp) else TextStyle(fontSize = 15.sp, lineHeight = 22.sp)
+    highlight.comment?.let {
+        Text(it, modifier = Modifier.padding(top = if (inQuote) 4.dp else 12.dp), style = style, color = MaterialTheme.colorScheme.onSurface)
+    }
+    Row(Modifier.padding(top = if (inQuote) 6.dp else 12.dp).height(IntrinsicSize.Min)) {
+        Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.primary))
+        Text(
+            highlight.text,
+            modifier = Modifier.padding(start = 12.dp),
+            style = style.copy(fontStyle = FontStyle.Italic),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = if (detail) Int.MAX_VALUE else if (inQuote) 4 else 10,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    if (inQuote) return
+    val source = highlight.source
+    val url = highlight.url
+    if (source != null) {
+        QuoteCard(source)
+    } else if (url != null) {
+        Text(
+            str(R.string.highlighted_from_x, Uri.parse(url).host ?: url),
+            modifier = Modifier.padding(top = 8.dp).clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
 }
 
 /** A post's text and everything shown under it. */

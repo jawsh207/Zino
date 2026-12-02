@@ -1,7 +1,7 @@
 /*
  * How the richer post kinds are read: picture posts (NIP-68), video posts (NIP-71), long-form
- * articles (NIP-23), subjects on notes (NIP-14), media details from imeta tags (NIP-92), and which
- * posts belong under each tab on a profile.
+ * articles (NIP-23), subjects on notes (NIP-14), highlights (NIP-84), media details from imeta tags
+ * (NIP-92), and which posts belong under each tab on a profile.
  */
 package app.struthio.nostr.core
 
@@ -31,6 +31,35 @@ fun addressOf(event: Event): String = "${event.kind}:${event.pubkey}:${event.tag
 
 /** A post's `title` tag, if it has one. */
 fun titleOf(event: Event): String? = event.tags.value("title")?.trim()?.takeIf { it.isNotEmpty() }
+
+/**
+ * A highlight (NIP-84): the marked passage, what the highlighter said about it, the text around it,
+ * and where it's from: a post or article, or a web page.
+ */
+class Highlight(val text: String, val comment: String?, val context: String?, val source: Entity?, val url: String?)
+
+/**
+ * Reads a highlight. An `a` tag (an article) is preferred over an `e` tag, as it names the
+ * article itself rather than one version of it; failing both, an `r` tag not marked as a mere
+ * mention is the web page.
+ */
+fun highlightOf(event: Event): Highlight {
+    val address = event.tags.first("a")?.let { tag ->
+        val parts = tag[1].split(':', limit = 3)
+        val kind = parts.getOrNull(0)?.toIntOrNull()
+        val author = parts.getOrNull(1)
+        if (kind != null && Hex.isKey(author) && parts.size == 3) Entity.Address(parts[2], author!!, kind, listOfNotNull(tag.getOrNull(2)?.takeIf { it.isNotBlank() })) else null
+    }
+    val note = event.tags.first("e")?.takeIf { Hex.isKey(it[1]) }?.let { Entity.Note(it[1], listOfNotNull(it.getOrNull(2)?.takeIf { r -> r.isNotBlank() })) }
+    val url = event.tags.firstOrNull { it.size >= 2 && it[0] == "r" && it.getOrNull(2) != "mention" && it[1].startsWith("https://") }?.get(1)
+    return Highlight(
+        event.content.trim(),
+        event.tags.value("comment")?.trim()?.takeIf { it.isNotEmpty() },
+        event.tags.value("context")?.trim()?.takeIf { it.isNotEmpty() },
+        address ?: note,
+        url,
+    )
+}
 
 /** A note's or private message's NIP-14 `subject`, if it has one. */
 fun subjectOf(tags: Tags): String? = tags.value("subject")?.trim()?.takeIf { it.isNotEmpty() }
