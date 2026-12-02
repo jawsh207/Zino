@@ -84,7 +84,7 @@ private fun AlertRow(alert: Alert, unread: Boolean, shape: Shape) {
         headlineContent = {
             EmojiText(headline, emojiMap(e.tags), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = if (unread) FontWeight.Bold else null)
         },
-        supportingContent = detail.takeIf { it.isNotBlank() }?.let { { EmojiText(it, emojiMap(e.tags), maxLines = 2, overflow = TextOverflow.Ellipsis) } },
+        supportingContent = detail.takeIf { it.isNotBlank() }?.let { { EmojiText(it, emojiMap(e.tags), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = if (unread) FontWeight.Bold else null) } },
         leadingContent = { UnreadAvatar(alert.actor, unread, 40.dp) },
         trailingContent = {
             Column {
@@ -92,5 +92,6 @@ private fun AlertRow(alert: Alert, unread: Boolean, shape: Shape) {
                 Text(relativeTime(e.createdAt), style = MaterialTheme.typography.labelSmall)
             }
         },
+        highlighted = unread,
     )
 }

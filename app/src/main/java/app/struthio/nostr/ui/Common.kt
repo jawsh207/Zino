@@ -364,7 +364,10 @@ fun UnreadAvatar(pubkey: String, unread: Boolean, size: Dp = 48.dp) {
     }
 }
 
-/** A row in a rounded card, used by lists throughout the app. */
+/**
+ * A row in a rounded card, used by lists throughout the app. `highlighted` gives it the same
+ * background as the chosen tab's icon, so rows that need attention (unread notifications) stand out.
+ */
 @Composable
 fun CardRow(
     shape: Shape,
@@ -373,8 +376,18 @@ fun CardRow(
     supportingContent: (@Composable () -> Unit)? = null,
     leadingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null,
+    highlighted: Boolean = false,
 ) {
-    val colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceBright)
+    val colors = if (highlighted) {
+        ListItemDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            headlineColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            supportingTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            trailingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+    } else {
+        ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceBright)
+    }
     var modifier = Modifier.fillMaxWidth().clip(shape)
     if (onClick != null) modifier = modifier.clickable(onClick = onClick)
     ListItem(
