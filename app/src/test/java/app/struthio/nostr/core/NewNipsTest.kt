@@ -237,4 +237,33 @@ class NewNipsTest {
         assertNull(subjectOf(event(Kind.NOTE, listOf(listOf("subject", "  "))).tags))
         assertTrue(replyTags(event(Kind.NOTE, emptyList()), "wss://r").second.none { it[0] == "subject" })
     }
+
+    // NIP-84
+
+    @Test
+    fun highlightsNameTheirSource() {
+        val author = Keys.publicKey(Keys.generate())
+        val fromArticle = highlightOf(
+            event(
+                Kind.HIGHLIGHT,
+                listOf(
+                    listOf("e", "b".repeat(64)),
+                    listOf("a", "30023:$author:essay", "wss://r.example"),
+                    listOf("comment", "So true"),
+                    listOf("context", "Before. The passage. After."),
+                ),
+                " The passage. ",
+            ),
+        )
+        assertEquals("The passage.", fromArticle.text)
+        assertEquals("So true", fromArticle.comment)
+        assertEquals(Entity.Address("essay", author, 30023, listOf("wss://r.example")), fromArticle.source)
+
+        val fromWeb = highlightOf(
+            event(Kind.HIGHLIGHT, listOf(listOf("r", "https://other.example", "mention"), listOf("r", "https://site.example/post", "source")), "Words"),
+        )
+        assertNull(fromWeb.source)
+        assertEquals("https://site.example/post", fromWeb.url)
+        assertTrue(Kind.HIGHLIGHT in Kind.POSTS)
+    }
 }

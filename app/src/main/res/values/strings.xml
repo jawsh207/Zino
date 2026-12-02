@@ -494,4 +494,5 @@
     <string name="rename_chat">Rename chat</string>
     <string name="chat_name">Chat name</string>
     <string name="new_name_x_goes_with_your_next_message">New name “%1$s” goes out with your next message</string>
+    <string name="highlighted_from_x">Highlighted from %1$s</string>
 </resources>

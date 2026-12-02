@@ -68,6 +68,9 @@ object Kind {
     /** NIP-78 app data: Zino keeps the settings that follow an account here. */
     const val APP_DATA = 30078
 
+    /** NIP-84 highlight: a passage someone marked in a post, an article or a web page. */
+    const val HIGHLIGHT = 9802
+
     /** NIP-37 draft: an unsigned event of another kind, encrypted to yourself. */
     const val DRAFT = 31234
 
@@ -77,7 +80,7 @@ object Kind {
     val VIDEOS = setOf(VIDEO, SHORT_VIDEO, EDITABLE_VIDEO, EDITABLE_SHORT_VIDEO)
 
     /** Everything that shows as a post of its own in feeds. */
-    val POSTS = listOf(NOTE, POLL, PICTURE, VIDEO, SHORT_VIDEO, EDITABLE_VIDEO, EDITABLE_SHORT_VIDEO, ARTICLE)
+    val POSTS = listOf(NOTE, POLL, PICTURE, VIDEO, SHORT_VIDEO, EDITABLE_VIDEO, EDITABLE_SHORT_VIDEO, ARTICLE, HIGHLIGHT)
 
     /** Kinds where only the newest event per author counts, like profiles and follow lists. */
     fun isReplaceable(kind: Int) = kind == METADATA || kind == FOLLOWS || kind in 10000..19999
