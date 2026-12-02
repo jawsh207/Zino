@@ -80,6 +80,7 @@ import app.struthio.nostr.core.summarizeReports
 import app.struthio.nostr.core.suggestRelays
 import app.struthio.nostr.core.voiceImeta
 import app.struthio.nostr.core.highlightTags
+import app.struthio.nostr.core.pageHighlightTags
 import app.struthio.nostr.core.reportTags
 import app.struthio.nostr.core.roomOf
 import app.struthio.nostr.core.secureRandom
@@ -1234,6 +1235,10 @@ class Core(
     /** Highlights a passage of a post or article (NIP-84), with an optional comment. */
     suspend fun highlight(source: Event, passage: String, comment: String): Event =
         publish(Draft(author(), nowSeconds(), Kind.HIGHLIGHT, highlightTags(source, passage, comment, hintFor(source.id)), passage.trim()))
+
+    /** Highlights a passage of a web page (NIP-84), with an optional comment. */
+    suspend fun highlightPage(url: String, passage: String, comment: String): Event =
+        publish(Draft(author(), nowSeconds(), Kind.HIGHLIGHT, pageHighlightTags(url, comment), passage.trim()))
 
     /** Posts a recorded voice message (NIP-A0): the recording is uploaded, and its address is the content. */
     suspend fun postVoice(bytes: ByteArray, seconds: Int, waveform: List<Int>): Event {

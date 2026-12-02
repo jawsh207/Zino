@@ -539,4 +539,6 @@
     <string name="passage">Passage</string>
     <string name="your_comment_optional">Your comment (optional)</string>
     <string name="select_and_copy_a_passage">Select and copy a passage in the article first, and it\'s filled in here.</string>
+    <string name="highlight_on_zino">Highlight on Zino</string>
+    <string name="page_address">Page address</string>
 </resources>

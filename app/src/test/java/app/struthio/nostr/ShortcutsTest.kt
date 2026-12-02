@@ -32,6 +32,15 @@ class ShortcutsTest {
     }
 
     @Test
+    fun sharedTextOpensAHighlight() {
+        val text = "\u201cA line & more\u201d https://site.example/a?b=c"
+        val link = Shortcuts.linkOf(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text))!!
+        assertEquals(text, Shortcuts.sharedText(link))
+        assertNull(Shortcuts.sharedText(Shortcuts.LINK_COMPOSE))
+        assertNull(Shortcuts.linkOf(Intent(Intent.ACTION_SEND).setType("text/plain")))
+    }
+
+    @Test
     fun threeShortcutsGoOnTheIcon() {
         Shortcuts.install(context)
         val manager = context.getSystemService(ShortcutManager::class.java)

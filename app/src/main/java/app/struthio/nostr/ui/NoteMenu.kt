@@ -1,6 +1,7 @@
 /*
- * The menu on each post (bookmark, copy link, highlight, delete, report), the sheet for
- * highlighting a passage (NIP-84), and the Bookmarks screen.
+ * The menu on each post (bookmark, copy link, highlight, delete, report), the sheets for
+ * highlighting a passage of a post or of a web page shared from another app (NIP-84), and the
+ * Bookmarks screen.
  */
 package app.struthio.nostr.ui
 
@@ -42,6 +43,7 @@ import app.struthio.nostr.core.Event
 import app.struthio.nostr.core.Nip19
 import app.struthio.nostr.core.Kind
 import app.struthio.nostr.core.passageIn
+import app.struthio.nostr.core.SharedPassage
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
 import androidx.compose.material3.ModalBottomSheet
@@ -105,6 +107,54 @@ private fun HighlightSheet(event: Event, onDismiss: () -> Unit) {
                     }
                 },
                 enabled = passage.isNotBlank() && !busy,
+                modifier = Modifier.align(Alignment.End),
+            ) { Text(str(R.string.highlight)) }
+        }
+    }
+}
+
+/**
+ * Highlighting a passage shared from another app, like a browser (NIP-84). The page's address is
+ * filled in when it came along, and can be typed or corrected; a highlight needs to say where it's
+ * from.
+ */
+@Composable
+fun PageHighlightSheet(shared: SharedPassage, onDismiss: () -> Unit) {
+    val core = LocalCore.current
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
+    var passage by remember(shared) { mutableStateOf(shared.text) }
+    var url by remember(shared) { mutableStateOf(shared.url.orEmpty()) }
+    var comment by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val page = url.trim()
+    val valid = page.startsWith("https://") && ' ' !in page
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(str(R.string.highlight), style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(passage, { passage = it }, label = { Text(str(R.string.passage)) }, maxLines = 8, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                url, { url = it },
+                label = { Text(str(R.string.page_address)) },
+                singleLine = true,
+                isError = page.isNotEmpty() && !valid,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(comment, { comment = it }, label = { Text(str(R.string.your_comment_optional)) }, maxLines = 4, modifier = Modifier.fillMaxWidth())
+            Button(
+                {
+                    busy = true
+                    scope.act(nav) {
+                        try {
+                            core.highlightPage(page, passage, comment)
+                            nav.say(str(R.string.highlighted))
+                            onDismiss()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                enabled = passage.isNotBlank() && valid && !busy,
                 modifier = Modifier.align(Alignment.End),
             ) { Text(str(R.string.highlight)) }
         }

@@ -18,7 +18,7 @@ The name comes from *struzzino*, Italian for a baby ostrich, cut down to its las
 - A follows-of-follows filter for Global and Trending
 - Several accounts on one phone, each kept separate, switched from Settings, with notifications for all of them
 - Muted words and hashtags
-- Highlights, subjects on notes and named group chats
+- Highlights, subjects on notes and named group chats; share a passage from your browser to Zino to highlight it
 - Your unfinished note and your settings follow your account to other devices, encrypted to yourself
 - Kinds Zino doesn't show can be opened in another app
 - Lists of people and followed hashtags, each as a feed, including lists made in other apps
@@ -69,7 +69,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | 71 | Video posts, normal and short |
 | 77 | Negentropy: catching up on messages and notifications by comparing lists with relays |
 | 78 | Settings that follow your account to other devices, encrypted to yourself |
-| 84 | Highlights in feeds, with the post, article or page they came from, and highlighting passages yourself |
+| 84 | Highlights in feeds, with the post, article or page they came from, and highlighting passages yourself, including from a browser through Android's share menu |
 | 88 | Polls |
 | 89 | Opening kinds Zino doesn't show in another app, the ones people you follow recommend first |
 | 92 | Media attachments, with blurred previews while pictures load |

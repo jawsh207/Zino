@@ -48,6 +48,12 @@
                 <data android:scheme="nostr" />
                 <data android:scheme="nostr+walletconnect" />
             </intent-filter>
+            <!-- Text shared from another app, like a passage selected in a browser, to highlight (NIP-84). -->
+            <intent-filter android:label="@string/highlight_on_zino">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
         <!-- Home screen widgets (widget/). Android itself sends their updates, so none is exported. -->
         <receiver

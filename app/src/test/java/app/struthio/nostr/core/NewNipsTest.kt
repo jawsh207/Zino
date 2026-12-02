@@ -390,4 +390,14 @@ class NewNipsTest {
         // A passage that is its whole paragraph needs no context.
         assertNull(contextOf("Another paragraph.", article.content))
     }
+
+    @Test
+    fun sharedTextBecomesAPageHighlight() {
+        // As Chrome shares a selection: the passage in quotes, then a link to it on the page.
+        val shared = parseShared("\u201cThe key line here\u201d\nhttps://site.example/post#:~:text=The%20key%20line")
+        assertEquals(SharedPassage("The key line here", "https://site.example/post"), shared)
+        assertEquals(SharedPassage("Just words", null), parseShared("Just words"))
+        assertEquals(SharedPassage("", "https://site.example/"), parseShared("https://site.example/"))
+        assertEquals(listOf(listOf("r", "https://site.example/post", "source"), listOf("comment", "Yes")), pageHighlightTags("https://site.example/post", " Yes "))
+    }
 }
