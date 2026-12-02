@@ -47,7 +47,7 @@ fun Typography.withFontFamily(family: FontFamily): Typography = copy(
  * Wallpaper colour following the system's light/dark setting, Google Sans Flex, Material 3
  * Expressive. Colour roles match the system Settings app, so cards stand out the same way: pages
  * use surfaceContainer (as does the bottom bar, which blends into them), cards use surfaceBright,
- * search bars use surfaceContainerLowest. Accent colours are only for highlights: the FAB,
+ * search bars use surfaceContainerLowest in light mode and surfaceContainerHighest in dark. Accent colours are only for highlights: the FAB,
  * selection, links, own message bubbles.
  */
 @Composable
