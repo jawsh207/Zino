@@ -6,6 +6,8 @@
  */
 package app.struthio.nostr.data
 
+import app.struthio.nostr.R
+import app.struthio.nostr.str
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
@@ -73,7 +75,7 @@ data class Alert(val event: Event, val actor: String, val msats: Long, val comme
     /** The note to open for this alert. */
     val target: String?
         get() = when (event.kind) {
-            Kind.NOTE, Kind.COMMENT -> event.id
+            Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY -> event.id
             else -> event.tags.values("e").lastOrNull()
         }
 
@@ -89,6 +91,8 @@ data class Alert(val event: Event, val actor: String, val msats: Long, val comme
         get() = when (event.kind) {
             Kind.REACTION, Kind.REPOST, Kind.GENERIC_REPOST -> ""
             Kind.ZAP_RECEIPT -> summarizeInvoices(comment)
+            // A voice reply's content is only the recording's address.
+            Kind.VOICE_REPLY -> str(R.string.voice_message)
             else -> summarizeInvoices(event.content)
         }
 }
@@ -226,7 +230,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
             db.execSQL("INSERT INTO refs(id, name, value) VALUES(?,?,?)", arrayOf(e.id, name, value))
         }
         when (e.kind) {
-            Kind.NOTE, Kind.COMMENT -> {
+            Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY -> {
                 setOfNotNull(ref.root, ref.parent).forEach { addRef("e", it) }
                 e.tags.values("q").forEach { addRef("q", it) }
             }
@@ -835,13 +839,13 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
 
     private companion object {
         const val COLUMNS = "id, pubkey, created_at, kind, tags, content, sig"
-        /** Kinds shown as posts in feeds: notes, boosts, pictures, videos, polls and articles. */
-        const val POST_KINDS = "1,6,20,21,22,1068,30023,34235,34236"
+        /** Kinds shown as posts in feeds: notes, boosts, pictures, videos, polls, articles, highlights and voice messages. */
+        const val POST_KINDS = "1,6,20,21,22,1068,1222,9802,30023,34235,34236"
         /** A profile's posts: everything above, plus their comments and boosts of anything. */
-        const val AUTHOR_KINDS = "$POST_KINDS,16,1111"
-        const val THREAD_KINDS = "1,20,21,22,1068,1111,30023,34235,34236"
+        const val AUTHOR_KINDS = "$POST_KINDS,16,1111,1244"
+        const val THREAD_KINDS = "1,20,21,22,1068,1111,1222,1244,9802,30023,34235,34236"
 
-        val NOTIFYING = setOf(Kind.NOTE, Kind.COMMENT, Kind.REPOST, Kind.GENERIC_REPOST, Kind.REACTION, Kind.ZAP_RECEIPT)
+        val NOTIFYING = setOf(Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY, Kind.REPOST, Kind.GENERIC_REPOST, Kind.REACTION, Kind.ZAP_RECEIPT)
     }
 }
 

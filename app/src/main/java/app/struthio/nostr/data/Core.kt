@@ -67,6 +67,7 @@ import app.struthio.nostr.core.reactionGlyph
 import app.struthio.nostr.core.customGlyph
 import app.struthio.nostr.core.replyTags
 import app.struthio.nostr.core.subjectOf
+import app.struthio.nostr.core.voiceImeta
 import app.struthio.nostr.core.reportTags
 import app.struthio.nostr.core.roomOf
 import app.struthio.nostr.core.secureRandom
@@ -1208,6 +1209,13 @@ class Core(
         return publish(Draft(author(), nowSeconds(), kind, (tags + extra).distinct() + imeta, content))
     }
 
+    /** Posts a recorded voice message (NIP-A0): the recording is uploaded, and its address is the content. */
+    suspend fun postVoice(bytes: ByteArray, seconds: Int, waveform: List<Int>): Event {
+        val upload = media.upload(bytes, "audio/mp4")
+        val tags = listOf(voiceImeta(upload.url, upload.sha256, upload.size, seconds, waveform))
+        return publish(Draft(author(), nowSeconds(), Kind.VOICE, tags, upload.url))
+    }
+
     /** Quotes a post in a new note (NIP-18). */
     suspend fun quote(target: Event, text: String, media: List<Upload> = emptyList()): Event {
         val hint = hintFor(target.id)
@@ -1534,6 +1542,7 @@ class Core(
                 val text = when {
                     rumor.kind == Kind.DM -> rumor.content
                     file?.type?.startsWith("image/") == true -> "Photo"
+                    file?.type?.startsWith("audio/") == true -> str(R.string.voice_message)
                     else -> str(R.string.file)
                 }
                 val replyTo = rumor.tags.firstOrNull { it.size >= 2 && it[0] == "e" && Hex.isKey(it[1]) }?.get(1)
@@ -1682,7 +1691,12 @@ class Core(
             if (height > 0) width.toFloat() / height else null,
         )
         val rumor = deliver(room, Kind.FILE_DM, tags, upload.url)
-        store.addDm(Dm(rumor.id, roomKey(room), rumor.pubkey, rumor.createdAt, if (type.startsWith("image/")) "Photo" else "File", file))
+        val label = when {
+            type.startsWith("image/") -> "Photo"
+            type.startsWith("audio/") -> str(R.string.voice_message)
+            else -> "File"
+        }
+        store.addDm(Dm(rumor.id, roomKey(room), rumor.pubkey, rumor.createdAt, label, file))
         changes.tryEmit(Unit)
     }
 
@@ -1734,8 +1748,8 @@ class Core(
             relays.take(8).toSet(),
             listOfNotNull(
                 Filter(kinds = listOf(Kind.NOTE), tags = mapOf("e" to listOf(root)), limit = 300),
-                Filter(kinds = listOf(Kind.COMMENT), tags = mapOf("E" to listOf(root)), limit = 300),
-                address?.let { Filter(kinds = listOf(Kind.COMMENT), tags = mapOf("A" to listOf(it)), limit = 300) },
+                Filter(kinds = Kind.COMMENTS.toList(), tags = mapOf("E" to listOf(root)), limit = 300),
+                address?.let { Filter(kinds = Kind.COMMENTS.toList(), tags = mapOf("A" to listOf(it)), limit = 300) },
             ),
             onEvent = ::ingest,
         )
@@ -2555,7 +2569,7 @@ class Core(
 
         val OWN_LISTS = listOf(Kind.METADATA, Kind.FOLLOWS, Kind.MUTES, Kind.BOOKMARKS, Kind.RELAYS, Kind.SEARCH_RELAYS, Kind.DM_RELAYS, Kind.MEDIA_SERVERS, Kind.PRIVATE_RELAYS)
         val PUBLIC_LISTS = listOf(Kind.METADATA, Kind.FOLLOWS, Kind.RELAYS, Kind.DM_RELAYS, Kind.MEDIA_SERVERS)
-        val STAT_KINDS = listOf(Kind.NOTE, Kind.REPOST, Kind.REACTION, Kind.COMMENT, Kind.ZAP_RECEIPT)
-        val ALERT_KINDS = listOf(Kind.NOTE, Kind.COMMENT, Kind.REPOST, Kind.REACTION, Kind.ZAP_RECEIPT)
+        val STAT_KINDS = listOf(Kind.NOTE, Kind.REPOST, Kind.REACTION, Kind.COMMENT, Kind.VOICE_REPLY, Kind.ZAP_RECEIPT)
+        val ALERT_KINDS = listOf(Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY, Kind.REPOST, Kind.REACTION, Kind.ZAP_RECEIPT)
     }
 }

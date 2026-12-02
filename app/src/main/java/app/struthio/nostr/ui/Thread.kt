@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Poll
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -267,6 +268,7 @@ fun ComposeScreen(quoteId: String?) {
     var sensitive by remember { mutableStateOf(false) }
     val attached = remember { mutableStateListOf<Upload>() }
     var poll by remember { mutableStateOf<PollDraft?>(null) }
+    var recording by remember { mutableStateOf(false) }
     val text = draft.value.text
     if (quoteId == null) {
         // Saved as it is typed, so leaving the screen or the app loses nothing.
@@ -285,6 +287,9 @@ fun ComposeScreen(quoteId: String?) {
     Column(Modifier.fillMaxSize().imePadding()) {
         BackBar(if (quoteId == null) str(R.string.new_note) else str(R.string.quote_note)) {
             if (poll == null) AttachImageButton { attached += it }
+            if (quoteId == null && poll == null) {
+                IconButton({ recording = true }, enabled = !sending) { Icon(Icons.Rounded.Mic, str(R.string.record_a_voice_message)) }
+            }
             if (quoteId == null) {
                 IconButton(
                     {
@@ -332,6 +337,21 @@ fun ComposeScreen(quoteId: String?) {
             ) { Text(if (sending) str(R.string.posting_2) else str(R.string.post)) }
         }
         NoteField(draft, if (poll != null) str(R.string.ask_a_question) else str(R.string.what_s_on_your_mind), Modifier.fillMaxWidth().weight(1f).padding(PageGutter))
+        // A voice message (NIP-A0) is a post of its own: the recording, with no text beside it.
+        if (recording) {
+            VoiceRecorderSheet(onDismiss = { recording = false }) { voice ->
+                recording = false
+                sending = true
+                scope.act(nav) {
+                    try {
+                        core.postVoice(voice.bytes, voice.seconds, voice.waveform)
+                        nav.say(str(R.string.voice_message_posted))
+                    } finally {
+                        sending = false
+                    }
+                }
+            }
+        }
         poll?.let { PollEditor(it) }
         AttachedImages(attached) { attached.remove(it) }
         quoted?.let {

@@ -8,7 +8,8 @@ The name comes from *struzzino*, Italian for a baby ostrich, cut down to its las
 
 - Home feeds: Following (outbox model), Trending, Global and your own relays
 - Notes with comments, boosts and quotes, reactions and zaps
-- Private messages, including encrypted photos and files
+- Private messages, including encrypted photos, voice messages and files
+- Voice messages: record up to a minute and post it, or send it in a chat. The microphone is used only while you record.
 - Lightning wallet through Nostr Wallet Connect
 - Image uploads, QR scanning and emoji reactions
 - Notifications, search, profiles, and follower and following lists
@@ -54,11 +55,12 @@ Zino implements the current form of each specification and writes no deprecated 
 | 56 | Reports |
 | 57 | Zaps, including split tags and receipt validation |
 | 65 | Relay lists and the outbox model |
-| 78 | Settings that follow your account to other devices, encrypted to yourself |
 | 77 | Negentropy: catching up on messages and notifications by comparing lists with relays |
+| 78 | Settings that follow your account to other devices, encrypted to yourself |
 | 84 | Highlights in feeds, with the post, article or page they came from |
 | 88 | Polls |
 | 92 | Media attachments, with blurred previews while pictures load |
+| A0 | Voice messages: playing them in feeds and threads, and recording your own |
 | B7 | Blossom uploads and media server lists |
 
 Not used on purpose: NIP-04, NIP-06, NIP-08, NIP-26, NIP-96 and relay lists inside kind 3.

@@ -266,4 +266,22 @@ class NewNipsTest {
         assertEquals("https://site.example/post", fromWeb.url)
         assertTrue(Kind.HIGHLIGHT in Kind.POSTS)
     }
+
+    // NIP-A0
+
+    @Test
+    fun voiceMessagesReadTheirRecording() {
+        val url = "https://blossom.example/abc.m4a"
+        val tags = listOf(voiceImeta(url, "c".repeat(64), 1000, 12, listOf(0, 50, 100)))
+        val voice = voiceOf(event(Kind.VOICE, tags, url))!!
+        assertEquals(url, voice.url)
+        assertEquals(12, voice.seconds)
+        assertEquals(listOf(0, 50, 100), voice.waveform)
+        assertNull(voiceOf(event(Kind.VOICE, emptyList(), "not a link")))
+        // Voice replies thread like comments (NIP-22).
+        val (kind, replyTags) = replyTags(event(Kind.VOICE, tags, url), "wss://r")
+        assertEquals(Kind.COMMENT, kind)
+        val reply = event(Kind.VOICE_REPLY, replyTags, url)
+        assertNotNull(threadRef(reply).root)
+    }
 }

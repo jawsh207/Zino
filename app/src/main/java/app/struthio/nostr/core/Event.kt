@@ -68,6 +68,12 @@ object Kind {
     /** NIP-78 app data: Zino keeps the settings that follow an account here. */
     const val APP_DATA = 30078
 
+    /** NIP-A0 voice message: a short recording, its address as the content. */
+    const val VOICE = 1222
+
+    /** NIP-A0 voice reply, tagged like a NIP-22 comment. */
+    const val VOICE_REPLY = 1244
+
     /** NIP-84 highlight: a passage someone marked in a post, an article or a web page. */
     const val HIGHLIGHT = 9802
 
@@ -79,8 +85,11 @@ object Kind {
 
     val VIDEOS = setOf(VIDEO, SHORT_VIDEO, EDITABLE_VIDEO, EDITABLE_SHORT_VIDEO)
 
+    /** Kinds tagged as NIP-22 comments: comments themselves and voice replies (NIP-A0). */
+    val COMMENTS = setOf(COMMENT, VOICE_REPLY)
+
     /** Everything that shows as a post of its own in feeds. */
-    val POSTS = listOf(NOTE, POLL, PICTURE, VIDEO, SHORT_VIDEO, EDITABLE_VIDEO, EDITABLE_SHORT_VIDEO, ARTICLE, HIGHLIGHT)
+    val POSTS = listOf(NOTE, POLL, PICTURE, VIDEO, SHORT_VIDEO, EDITABLE_VIDEO, EDITABLE_SHORT_VIDEO, ARTICLE, HIGHLIGHT, VOICE)
 
     /** Kinds where only the newest event per author counts, like profiles and follow lists. */
     fun isReplaceable(kind: Int) = kind == METADATA || kind == FOLLOWS || kind in 10000..19999

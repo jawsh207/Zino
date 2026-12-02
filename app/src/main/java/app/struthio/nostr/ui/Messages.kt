@@ -1,7 +1,8 @@
 /*
  * Private messages (NIP-17): the list of conversations, and the chat screen with bubbles grouped
- * by day, pictures and files, replies, emoji reactions, invoices and quoted posts. A chat can be
- * named; the name travels as a `subject` on the next message, as NIP-17 has no event for it.
+ * by day, pictures, voice messages and files, replies, emoji reactions, invoices and quoted posts.
+ * A chat can be named; the name travels as a `subject` on the next message, as NIP-17 has no event
+ * for it.
  */
 package app.struthio.nostr.ui
 
@@ -257,6 +258,7 @@ fun ChatScreen(room: String) {
     var renaming by remember { mutableStateOf(false) }
     // A new name waits here until the next message carries it.
     var newSubject by remember(room) { mutableStateOf<String?>(null) }
+    var recording by remember { mutableStateOf(false) }
     LaunchedEffect(room) { others.forEach(core::wantProfile) }
     // Reading the conversation is what makes it read, including anything that arrives while it's open.
     LaunchedEffect(messages) { messages.firstOrNull()?.let { core.readRoom(room, it.createdAt) } }
@@ -355,6 +357,10 @@ fun ChatScreen(room: String) {
                         menu = false
                         pickFile.launch(arrayOf("*/*"))
                     })
+                    DropdownMenuItem(text = { Text(str(R.string.voice_message)) }, onClick = {
+                        menu = false
+                        recording = true
+                    })
                 }
                 OutlinedTextField(
                     text,
@@ -395,6 +401,20 @@ fun ChatScreen(room: String) {
         )
     }
     picking?.let { dm -> EmojiSheet(onPick = { picking = null; react(dm, it) }, onDismiss = { picking = null }) }
+    // In a chat a recording is an encrypted file message (NIP-17 kind 15), like a photo.
+    if (recording) {
+        VoiceRecorderSheet(onDismiss = { recording = false }) { voice ->
+            recording = false
+            sending = true
+            scope.act(nav) {
+                try {
+                    core.sendFile(members, voice.bytes, "audio/mp4", 0, 0)
+                } finally {
+                    sending = false
+                }
+            }
+        }
+    }
     if (renaming) {
         var name by remember { mutableStateOf(newSubject ?: subject.orEmpty()) }
         AlertDialog(
@@ -539,6 +559,11 @@ private fun Bubble(
                     invoices.forEach { InvoiceCard(it) }
                 }
                 file.type.startsWith("image/") -> EncryptedImage(file)
+                file.type.startsWith("audio/") -> VoicePlayer(
+                    null, null, emptyList(), Modifier.width(240.dp),
+                    tint = if (mine) colors.onPrimaryContainer else colors.primary,
+                    load = { core.openFile(file) },
+                )
                 else -> TextButton({ onSave(file) }) {
                     Icon(Icons.Rounded.AttachFile, null)
                     Text(str(R.string.save_file))
