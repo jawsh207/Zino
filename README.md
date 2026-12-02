@@ -18,6 +18,9 @@ The name comes from *struzzino*, Italian for a baby ostrich, cut down to its las
 - A follows-of-follows filter for Global and Trending
 - Several accounts on one phone, each kept separate, switched from Settings, with notifications for all of them
 - Muted words and hashtags
+- Highlights, subjects on notes and named group chats
+- Your unfinished note and your settings follow your account to other devices, encrypted to yourself
+- Kinds Zino doesn't show can be opened in another app
 - Lists of people and followed hashtags, each as a feed, including lists made in other apps
 - Posts, reactions and messages made without a connection are kept and sent once it's back
 - Long-press shortcuts on the app icon: New post, Messages and Scan QR code
@@ -34,29 +37,36 @@ Zino implements the current form of each specification and writes no deprecated 
 | 05 | Verified addresses |
 | 09 | Honoring deletions |
 | 10 | Threads with marked `e` tags |
-| 14 | Subjects on notes, carried into replies, and chat names in private messages |
 | 11 | Relay information: cost, access, features and limits |
+| 14 | Subjects on notes, carried into replies, and chat names in private messages |
 | 17, 44, 59 | Private messages: gift wraps and NIP-44 v2 encryption |
 | 18 | Boosts and `q` tag quotes |
 | 19, 21, 27 | Bech32 entities, `nostr:` links, inline references |
 | 22 | Comments on kinds other than notes |
+| 23 | Long-form articles |
 | 24 | Metadata fields |
 | 25 | Reactions |
+| 30 | Custom emoji in notes, names and reactions |
 | 36 | Content warnings |
 | 37 | The unfinished note follows you to other devices, encrypted to yourself |
+| 38 | Statuses on profiles, including what's playing |
+| 39 | Accounts on other sites linked from a profile; GitHub ones are checked |
 | 40 | Expiration |
 | 42 | Relay authentication, only when a relay demands it |
 | 45 | Follower counts |
-| 30 | Custom emoji in notes, names and reactions |
+| 46 | Remote signers |
 | 47 | Nostr Wallet Connect, NIP-44 only |
-| 50 | Search |
 | 49 | Encrypted key backup |
+| 50 | Search |
 | 51 | Mute list (people, words and hashtags), bookmarks, search relays, follow sets, interest sets and followed hashtags as feeds |
 | 55 | External signer apps |
 | 56 | Reports |
 | 57 | Zaps, including split tags and receipt validation |
+| 62 | Asking relays to erase everything you've posted |
 | 65 | Relay lists and the outbox model |
 | 66 | What relay monitors report about a relay, on its details screen |
+| 68 | Picture posts |
+| 71 | Video posts, normal and short |
 | 77 | Negentropy: catching up on messages and notifications by comparing lists with relays |
 | 78 | Settings that follow your account to other devices, encrypted to yourself |
 | 84 | Highlights in feeds, with the post, article or page they came from |
