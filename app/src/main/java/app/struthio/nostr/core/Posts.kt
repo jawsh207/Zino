@@ -61,6 +61,34 @@ fun highlightOf(event: Event): Highlight {
     )
 }
 
+/** Text compared loosely: lower case, Markdown marks dropped, spaces collapsed, as copied text reads. */
+private fun loose(text: String) = text.lowercase().replace(Regex("[*_`#>\\[\\]()~]"), "").replace(Regex("\\s+"), " ").trim()
+
+/** True if [passage] appears in [content], as it would after being copied from the drawn post. */
+fun passageIn(passage: String, content: String): Boolean = loose(passage).let { it.isNotEmpty() && it in loose(content) }
+
+/** The paragraph of [content] that holds [passage], for a highlight's `context` tag, unless it's the passage itself. */
+fun contextOf(passage: String, content: String): String? {
+    val want = loose(passage)
+    return content.split(Regex("\\n\\s*\\n")).map { it.trim() }
+        .firstOrNull { want.isNotEmpty() && want in loose(it) }
+        ?.takeIf { loose(it) != want }?.take(1000)
+}
+
+/**
+ * Tags for highlighting a passage of [source] (NIP-84): the post or article it's from (an article
+ * also by address), its author as the author, the paragraph around it, and a comment if there is one.
+ */
+fun highlightTags(source: Event, passage: String, comment: String, hint: String): Tags {
+    val tags = ArrayList<List<String>>()
+    if (Kind.isAddressable(source.kind)) tags += listOf("a", addressOf(source), hint)
+    tags += listOf("e", source.id, hint)
+    tags += listOf("p", source.pubkey, hint, "author")
+    contextOf(passage, source.content)?.let { tags += listOf("context", it) }
+    comment.trim().takeIf { it.isNotEmpty() }?.let { tags += listOf("comment", it) }
+    return tags
+}
+
 /** A voice message (NIP-A0): where the recording is, how long it runs, and its waveform (0 to 100). */
 class Voice(val url: String, val seconds: Int?, val waveform: List<Int>)
 

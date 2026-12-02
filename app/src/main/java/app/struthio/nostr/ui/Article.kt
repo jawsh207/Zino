@@ -1,6 +1,6 @@
 /*
  * Long-form articles (NIP-23): a card for feeds, with title, image and reading time, and the full
- * article, written in Markdown, for reading.
+ * article, written in Markdown, for reading, with its text selectable.
  */
 package app.struthio.nostr.ui
 
@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -125,7 +126,8 @@ fun ArticleBody(event: Event) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        blocks.forEach { MarkdownBlock(it) }
+        // Selectable, so a passage can be copied and highlighted (NIP-84) from the post's menu.
+        SelectionContainer { Column { blocks.forEach { MarkdownBlock(it) } } }
     }
 }
 

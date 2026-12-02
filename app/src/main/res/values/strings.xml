@@ -534,4 +534,9 @@
     <string name="delete_list">Delete list</string>
     <string name="delete_x">Delete %1$s?</string>
     <string name="suggested_by_relay_monitors">Suggested from relay monitors\' reports: online lately, free, and open without sign-in. Tap one to add it.</string>
+    <string name="highlight">Highlight</string>
+    <string name="highlighted">Highlighted</string>
+    <string name="passage">Passage</string>
+    <string name="your_comment_optional">Your comment (optional)</string>
+    <string name="select_and_copy_a_passage">Select and copy a passage in the article first, and it\'s filled in here.</string>
 </resources>

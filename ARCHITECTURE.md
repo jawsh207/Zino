@@ -113,7 +113,7 @@ The rules for reading a post are in `core/`:
 - `Posts.kt` reads picture posts, video posts, articles and note subjects (NIP-14). A reply to a note with a subject keeps it, with "Re: " in front.
 - `Markdown.kt` reads article text.
 
-Highlights (NIP-84) show in feeds like posts: what the highlighter said, the marked passage beside a bar, and the post or article it came from as a quote card, or a link to the web page. Replies to them are comments (NIP-22).
+Highlights (NIP-84) show in feeds like posts: what the highlighter said, the marked passage beside a bar, and the post or article it came from as a quote card, or a link to the web page. Replies to them are comments (NIP-22). To make one, a passage is selected and copied in an article (whose text is selectable) or a note, then Highlight in the post's menu fills it in, with the paragraph around it as context and an optional comment.
 
 Pictures in a post show as a grid (`ImageGrid` in `ui/Note.kt`): one on its own, two side by side, three as one large and two small, four or more two by two, with a "+N" tile in feeds. Links with no file ending and a long hash-like name, as Blossom servers give, are checked once for their type when link previews are on, and shown as pictures if they are.
 

@@ -374,4 +374,20 @@ class NewNipsTest {
         val picks = suggestRelays(reports, since = 500, exclude = setOf("wss://mine.example"), count = 5)
         assertEquals(listOf("wss://fast.example", "wss://slow.example"), picks)
     }
+
+    @Test
+    fun highlightsNameTheirSourceAndContext() {
+        val article = event(Kind.ARTICLE, listOf(listOf("d", "essay")), "# Title\n\nFirst part. The **key** line here. Last part.\n\nAnother paragraph.")
+        // Copied from the drawn article, without its Markdown.
+        assertTrue(passageIn("the key line here", article.content))
+        assertFalse(passageIn("not in it", article.content))
+        val tags = highlightTags(article, "The key line here", "Agreed", "wss://r")
+        assertEquals(listOf("a", addressOf(article), "wss://r"), tags[0])
+        assertEquals(listOf("e", article.id, "wss://r"), tags[1])
+        assertEquals(listOf("p", article.pubkey, "wss://r", "author"), tags[2])
+        assertEquals("First part. The **key** line here. Last part.", tags.first { it[0] == "context" }[1])
+        assertEquals("Agreed", tags.first { it[0] == "comment" }[1])
+        // A passage that is its whole paragraph needs no context.
+        assertNull(contextOf("Another paragraph.", article.content))
+    }
 }
