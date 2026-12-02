@@ -234,7 +234,7 @@ class NewNipsTest {
         val reply = event(Kind.NOTE, tags, "Here")
         val (_, again) = replyTags(reply, "wss://r")
         assertEquals("Re: Lunch plans", again.first { it[0] == "subject" }[1])
-        assertNull(subjectOf(event(Kind.NOTE, listOf(listOf("subject", "  ")))))
+        assertNull(subjectOf(event(Kind.NOTE, listOf(listOf("subject", "  "))).tags))
         assertTrue(replyTags(event(Kind.NOTE, emptyList()), "wss://r").second.none { it[0] == "subject" })
     }
 }
