@@ -366,7 +366,7 @@ fun UnreadAvatar(pubkey: String, unread: Boolean, size: Dp = 48.dp) {
 
 /**
  * A row in a rounded card, used by lists throughout the app. `highlighted` gives it the same
- * background as the chosen tab's icon, so rows that need attention (unread notifications) stand out.
+ * background as the chosen tab's icon, so unread notifications and chats stand out.
  */
 @Composable
 fun CardRow(
