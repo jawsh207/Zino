@@ -142,6 +142,16 @@ object Nip19 {
         return Bech32.encode("nevent", out.toByteArray())
     }
 
+    /** An addressable event (like an article) as an naddr: its `d` tag, author and kind, with up to three relays. */
+    fun naddr(identifier: String, author: String, kind: Int, relays: List<String> = emptyList()): String {
+        val out = ByteArrayOutputStream()
+        tlv(out, 0, identifier.toByteArray())
+        relays.take(3).forEach { tlv(out, 1, it.toByteArray()) }
+        tlv(out, 2, Hex.decode(author))
+        tlv(out, 3, byteArrayOf((kind ushr 24).toByte(), (kind ushr 16).toByte(), (kind ushr 8).toByte(), kind.toByte()))
+        return Bech32.encode("naddr", out.toByteArray())
+    }
+
     /** A person as an nprofile, with up to three relays. */
     fun nprofile(pubkey: String, relays: List<String> = emptyList()): String {
         val out = ByteArrayOutputStream()

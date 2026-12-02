@@ -335,4 +335,26 @@ class NewNipsTest {
         assertEquals(listOf("p", bob), added.last())
         assertTrue(withEntry(added, "p", alice, add = false).none { it.size > 1 && it[1] == alice })
     }
+
+    // NIP-89
+
+    @Test
+    fun handlersAreRankedByRecommendations() {
+        val appA = LocalSigner(Keys.generate())
+        val appB = LocalSigner(Keys.generate())
+        fun info(app: LocalSigner, d: String, name: String, vararg web: List<String>) =
+            app.signNow(Draft(app.pubkey, 100, Kind.HANDLER_INFO, listOf(listOf("d", d), listOf("k", "30311")) + web, """{"name":"$name"}"""))
+        val a = parseHandler(info(appA, "a", "Alpha", listOf("web", "https://alpha.example/e/<bech32>", "nevent")))!!
+        val b = parseHandler(info(appB, "b", "Beta", listOf("web", "https://beta.example/<bech32>")))!!
+        assertNull(parseHandler(info(appA, "c", "No web")))
+        val pick = event(Kind.HANDLER_PICK, listOf(listOf("d", "30311"), listOf("a", b.address, "wss://r", "web")))
+        assertEquals(listOf("Beta", "Alpha"), rankHandlers(listOf(a, b), listOf(pick)).map { it.name })
+
+        val code = Nip19.naddr("live", appA.pubkey, 30311, listOf("wss://r.example"))
+        assertEquals(Entity.Address("live", appA.pubkey, 30311, listOf("wss://r.example")), Nip19.decode(code))
+        assertEquals("https://beta.example/$code", b.linkFor(code))
+        // Alpha only opens nevent links.
+        assertNull(a.linkFor(code))
+        assertTrue(30311 !in Kind.DRAWN && Kind.NOTE in Kind.DRAWN)
+    }
 }

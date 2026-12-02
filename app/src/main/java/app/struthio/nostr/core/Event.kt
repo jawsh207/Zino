@@ -97,8 +97,17 @@ object Kind {
     /** Kinds tagged as NIP-22 comments: comments themselves and voice replies (NIP-A0). */
     val COMMENTS = setOf(COMMENT, VOICE_REPLY)
 
+    /** NIP-89: someone's pick of an app for a kind. */
+    const val HANDLER_PICK = 31989
+
+    /** NIP-89: an app saying which kinds it can open, and how. */
+    const val HANDLER_INFO = 31990
+
     /** Everything that shows as a post of its own in feeds. */
     val POSTS = listOf(NOTE, POLL, PICTURE, VIDEO, SHORT_VIDEO, EDITABLE_VIDEO, EDITABLE_SHORT_VIDEO, ARTICLE, HIGHLIGHT, VOICE)
+
+    /** Kinds Zino draws itself; anything else gets an "Open in another app" button (NIP-89). */
+    val DRAWN: Set<Int> get() = (POSTS + COMMENTS + listOf(REPOST, GENERIC_REPOST)).toSet()
 
     /** Kinds where only the newest event per author counts, like profiles and follow lists. */
     fun isReplaceable(kind: Int) = kind == METADATA || kind == FOLLOWS || kind in 10000..19999
