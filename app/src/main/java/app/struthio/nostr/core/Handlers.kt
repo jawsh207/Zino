@@ -10,7 +10,7 @@ package app.struthio.nostr.core
 import org.json.JSONObject
 
 /** An app that can open some kinds: its name, picture, and web address templates by link type. */
-class Handler(val address: String, val name: String, val picture: String?, val web: Map<String, String>) {
+class AppHandler(val address: String, val name: String, val picture: String?, val web: Map<String, String>) {
     /**
      * Where to open [code] (an nevent or naddr): the template for its type, or the one with no
      * type, with `<bech32>` replaced as NIP-89 describes.
@@ -23,7 +23,7 @@ class Handler(val address: String, val name: String, val picture: String?, val w
 }
 
 /** Reads an app's announcement, or null if it has no web address to open things with. */
-fun parseHandler(event: Event): Handler? {
+fun parseHandler(event: Event): AppHandler? {
     if (event.kind != Kind.HANDLER_INFO) return null
     val web = event.tags.filter { it.size >= 2 && it[0] == "web" && it[1].startsWith("https://") }
         .associate { it.getOrElse(2) { "" } to it[1] }
@@ -31,14 +31,14 @@ fun parseHandler(event: Event): Handler? {
     val meta = runCatching { JSONObject(event.content) }.getOrNull()
     val name = listOfNotNull(meta?.optString("display_name"), meta?.optString("name"), event.tags.value("d"))
         .firstOrNull { it.isNotBlank() } ?: return null
-    return Handler(addressOf(event), name, meta?.optString("picture")?.takeIf { it.startsWith("https://") }, web)
+    return AppHandler(addressOf(event), name, meta?.optString("picture")?.takeIf { it.startsWith("https://") }, web)
 }
 
 /**
  * Orders apps for a kind: the most recommended (by [picks], kind 31989 events) first, then the rest
  * as found. Each pick's `a` tags name the apps it recommends.
  */
-fun rankHandlers(handlers: List<Handler>, picks: List<Event>): List<Handler> {
+fun rankHandlers(handlers: List<AppHandler>, picks: List<Event>): List<AppHandler> {
     val votes = HashMap<String, Int>()
     picks.groupBy { it.pubkey }.values.map { it.maxBy { e -> e.createdAt } }.forEach { pick ->
         pick.tags.values("a").distinct().forEach { votes[it] = (votes[it] ?: 0) + 1 }

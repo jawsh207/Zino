@@ -102,7 +102,7 @@ import app.struthio.nostr.core.titleOf
 import app.struthio.nostr.core.subjectOf
 import app.struthio.nostr.core.highlightOf
 import app.struthio.nostr.core.voiceOf
-import app.struthio.nostr.core.Handler
+import app.struthio.nostr.core.AppHandler
 import app.struthio.nostr.core.value
 import app.struthio.nostr.core.videoPost
 import app.struthio.nostr.core.parseContent
@@ -314,7 +314,7 @@ private fun HandlerSheet(event: Event, onDismiss: () -> Unit) {
         if (Kind.isAddressable(event.kind)) Nip19.naddr(event.tags.value("d").orEmpty(), event.pubkey, event.kind)
         else Nip19.nevent(event.id, author = event.pubkey)
     }
-    val handlers by produceState<List<Handler>?>(null, event.kind) { value = runCatching { core.handlersFor(event.kind) }.getOrDefault(emptyList()) }
+    val handlers by produceState<List<AppHandler>?>(null, event.kind) { value = runCatching { core.handlersFor(event.kind) }.getOrDefault(emptyList()) }
     /** Opens a link in whatever app takes it, saying so if none does. */
     fun open(link: String, chooser: Boolean) {
         val view = Intent(Intent.ACTION_VIEW, Uri.parse(link))

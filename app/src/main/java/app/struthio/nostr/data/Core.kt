@@ -67,7 +67,7 @@ import app.struthio.nostr.core.reactionGlyph
 import app.struthio.nostr.core.customGlyph
 import app.struthio.nostr.core.replyTags
 import app.struthio.nostr.core.subjectOf
-import app.struthio.nostr.core.Handler
+import app.struthio.nostr.core.AppHandler
 import app.struthio.nostr.core.parseHandler
 import app.struthio.nostr.core.rankHandlers
 import app.struthio.nostr.core.UserList
@@ -1791,7 +1791,7 @@ class Core(
      * Apps that can open events of [kind] (NIP-89), the ones people you follow recommend first.
      * Asked fresh each time and not stored, as it's only for the one sheet.
      */
-    suspend fun handlersFor(kind: Int): List<Handler> = withContext(Dispatchers.IO) {
+    suspend fun handlersFor(kind: Int): List<AppHandler> = withContext(Dispatchers.IO) {
         val infos = ArrayList<Event>()
         val picks = ArrayList<Event>()
         val people = follows.value.take(MAX_AUTHORS)
