@@ -533,4 +533,5 @@
     <string name="no_app_can_open_this">No app on this phone can open this</string>
     <string name="delete_list">Delete list</string>
     <string name="delete_x">Delete %1$s?</string>
+    <string name="suggested_by_relay_monitors">Suggested from relay monitors\' reports: online lately, free, and open without sign-in. Tap one to add it.</string>
 </resources>

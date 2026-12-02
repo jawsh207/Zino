@@ -64,7 +64,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | 57 | Zaps, including split tags and receipt validation |
 | 62 | Asking relays to erase everything you've posted |
 | 65 | Relay lists and the outbox model |
-| 66 | What relay monitors report about a relay, on its details screen |
+| 66 | What relay monitors report about a relay, on its details screen, and relays they suggest adding |
 | 68 | Picture posts |
 | 71 | Video posts, normal and short |
 | 77 | Negentropy: catching up on messages and notifications by comparing lists with relays |

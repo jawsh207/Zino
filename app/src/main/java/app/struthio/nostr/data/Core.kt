@@ -77,6 +77,7 @@ import app.struthio.nostr.core.MonitorSummary
 import app.struthio.nostr.core.RELAY_REPORT
 import app.struthio.nostr.core.reportIds
 import app.struthio.nostr.core.summarizeReports
+import app.struthio.nostr.core.suggestRelays
 import app.struthio.nostr.core.voiceImeta
 import app.struthio.nostr.core.reportTags
 import app.struthio.nostr.core.roomOf
@@ -1811,6 +1812,20 @@ class Core(
         synchronized(infos) { rankHandlers(infos.mapNotNull(::parseHandler), picks.toList()) }
     }
 
+    /**
+     * Relays to suggest adding (NIP-66): the ones monitors saw in the last few hours that are free,
+     * open and quick, leaving out [exclude].
+     */
+    suspend fun suggestedRelays(exclude: Set<String>): List<String> = withContext(Dispatchers.IO) {
+        val since = nowSeconds() - SUGGEST_HOURS * 3600
+        val found = ArrayList<Event>()
+        pool.query(
+            (lookupRelays() + DEFAULT_RELAYS).toSet(),
+            listOf(Filter(kinds = listOf(RELAY_REPORT), since = since, limit = 500)),
+        ) { e, _ -> synchronized(found) { found += e } }
+        suggestRelays(synchronized(found) { found.toList() }, since, exclude, 8)
+    }
+
     /** An addressable event (article, editable video) from its `kind:pubkey:d` address. */
     suspend fun fetchAddress(address: String, hints: List<String> = emptyList()): Event? {
         val parts = address.split(':', limit = 3)
@@ -2674,6 +2689,8 @@ class Core(
         private const val SETTINGS_DELAY_MS = 5_000L
         /** The `d` tag of the new-note draft: Zino keeps one, like the writing screen does. */
         private const val NOTE_DRAFT_D = "zino-note"
+        /** How recent a monitor's report must be for its relay to be suggested. */
+        const val SUGGEST_HOURS = 3L
         /** How far back relay monitors' reports count (NIP-66). */
         const val REPORT_DAYS = 2L
         /** How long a draft stays on relays (NIP-40 expiration, as NIP-37 suggests). */

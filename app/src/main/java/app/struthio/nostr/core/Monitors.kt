@@ -1,8 +1,9 @@
 /*
  * What relay monitors say about a relay (NIP-66). Monitors check relays from their own servers and
  * publish a kind 30166 event per relay each time it answers, named by the relay's address in its
- * `d` tag. Zino reads them to add an outside view to the one from its own connections. A monitor
- * that stopped reporting a relay says nothing about it being down, only that it wasn't seen lately.
+ * `d` tag. Zino reads them to add an outside view to the one from its own connections, and to
+ * suggest relays to add. A monitor that stopped reporting a relay says nothing about it being down,
+ * only that it wasn't seen lately.
  */
 package app.struthio.nostr.core
 
@@ -62,3 +63,21 @@ fun summarizeReports(reports: List<Event>, since: Long): MonitorSummary? {
         network = latest.firstNotNullOfOrNull { it.tags.value("n") },
     )
 }
+
+/**
+ * Relays worth suggesting from [reports]: seen lately by at least two monitors, on the open
+ * internet, and by most accounts free and open without sign-in. Most often seen first, then
+ * quickest to connect; ones in [exclude] are left out.
+ */
+fun suggestRelays(reports: List<Event>, since: Long, exclude: Set<String>, count: Int): List<String> =
+    reports.filter { it.kind == RELAY_REPORT }
+        .groupBy { normalizeRelay(it.tags.value("d").orEmpty()) }
+        .mapNotNull { (url, group) ->
+            if (url == null || url in exclude) return@mapNotNull null
+            val s = summarizeReports(group, since) ?: return@mapNotNull null
+            val open = s.monitors >= 2 && s.payment != true && s.auth != true && (s.network == null || s.network == "clearnet")
+            if (open) url to s else null
+        }
+        .sortedWith(compareByDescending<Pair<String, MonitorSummary>> { it.second.monitors }.thenBy { it.second.openMs ?: Int.MAX_VALUE })
+        .take(count)
+        .map { it.first }

@@ -1,7 +1,8 @@
 /*
  * Relay screens: editing your general (NIP-65), messaging, search and profile lookup relays, each
  * with how it's answering, and a details screen per relay with its own information (NIP-11), data
- * use and uptime, and what relay monitors report about it (NIP-66).
+ * use and uptime, and what relay monitors report about it (NIP-66), which also suggest relays to
+ * add.
  */
 package app.struthio.nostr.ui
 
@@ -38,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -167,6 +169,22 @@ private fun AddRelay(onAdd: (String) -> Unit) {
     }
 }
 
+/**
+ * Relays monitors saw lately that are free, open and quick (NIP-66), to add with a tap. Asked once
+ * when the screen opens; ones already added drop out.
+ */
+@Composable
+private fun SuggestedRelays(have: Set<String>, onAdd: (String) -> Unit) {
+    val core = LocalCore.current
+    val found by produceState<List<String>?>(null) { value = runCatching { core.suggestedRelays(have) }.getOrDefault(emptyList()) }
+    val shown = found.orEmpty().filter { it !in have }
+    if (shown.isEmpty()) return
+    Text(str(R.string.suggested_by_relay_monitors), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        shown.forEach { url -> AssistChip({ onAdd(url) }, { Text(url.removePrefix("wss://").trimEnd('/')) }) }
+    }
+}
+
 /** A save button that shows a message once saved. */
 @Composable
 private fun SaveButton(enabled: Boolean, saved: String, save: suspend () -> Unit) {
@@ -231,6 +249,7 @@ fun RelaysScreen() {
                     }
                 }
                 AddRelay { url -> if (general.none { it.url == url }) general += EditRelay(url, true, true) }
+                SuggestedRelays(general.map { it.url }.toSet()) { url -> if (general.none { it.url == url }) general += EditRelay(url, true, true) }
                 SaveButton(general.any { it.write } && general.any { it.read }, str(R.string.relays_saved)) {
                     core.saveRelays(RelayList(general.filter { it.read }.map { it.url }, general.filter { it.write }.map { it.url }))
                 }

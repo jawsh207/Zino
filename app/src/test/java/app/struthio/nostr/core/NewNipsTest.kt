@@ -357,4 +357,21 @@ class NewNipsTest {
         assertNull(a.linkFor(code))
         assertTrue(30311 !in Kind.DRAWN && Kind.NOTE in Kind.DRAWN)
     }
+
+    @Test
+    fun suggestedRelaysAreOpenAndWidelySeen() {
+        val monitors = List(3) { LocalSigner(Keys.generate()) }
+        fun report(by: LocalSigner, url: String, rtt: String, vararg extra: List<String>) =
+            by.signNow(Draft(by.pubkey, 1000, RELAY_REPORT, listOf(listOf("d", url), listOf("rtt-open", rtt)) + extra, ""))
+        val reports = monitors.flatMap { m ->
+            listOf(
+                report(m, "wss://fast.example/", "50"),
+                report(m, "wss://slow.example", "900"),
+                report(m, "wss://paid.example", "40", listOf("R", "payment")),
+                report(m, "wss://mine.example", "30"),
+            )
+        } + report(monitors[0], "wss://lonely.example", "10")
+        val picks = suggestRelays(reports, since = 500, exclude = setOf("wss://mine.example"), count = 5)
+        assertEquals(listOf("wss://fast.example", "wss://slow.example"), picks)
+    }
 }
