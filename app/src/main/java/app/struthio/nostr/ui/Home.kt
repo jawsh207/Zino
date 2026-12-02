@@ -1,6 +1,7 @@
 /*
- * The Home tab: the Following, Trending, Global and Relays feeds, the search pill, and the
- * scrolling list of posts that every feed uses, with its new-posts pill.
+ * The Home tab: the Following, Trending, Global and Relays feeds, the search pill with buttons for
+ * your lists and settings, and the scrolling list of posts that every feed uses, with its new-posts
+ * pill.
  */
 package app.struthio.nostr.ui
 
@@ -41,6 +42,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.FloatingActionButton
@@ -107,7 +109,7 @@ fun HomeScreen() {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Column(Modifier.padding(start = PageGutter, end = PageGutter, top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SearchPill(onSearch = { nav.push(Screen.Search) }, onSettings = { nav.push(Screen.Settings) })
+                SearchPill(onSearch = { nav.push(Screen.Search) }, onLists = { nav.push(Screen.Lists) }, onSettings = { nav.push(Screen.Settings) })
                 FeedSelector(selected) {
                     picked = true
                     selected = it
@@ -125,9 +127,9 @@ fun HomeScreen() {
     }
 }
 
-/** The search bar at the top, with the settings button beside it. */
+/** The search bar at the top, with the lists and settings buttons beside it. */
 @Composable
-private fun SearchPill(onSearch: () -> Unit, onSettings: () -> Unit) {
+private fun SearchPill(onSearch: () -> Unit, onLists: () -> Unit, onSettings: () -> Unit) {
     Surface(
         onClick = onSearch,
         shape = CircleShape,
@@ -145,6 +147,9 @@ private fun SearchPill(onSearch: () -> Unit, onSettings: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            IconButton(onClick = onLists) {
+                Icon(Icons.AutoMirrored.Rounded.List, str(R.string.lists), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             IconButton(onClick = onSettings) {
                 Icon(Icons.Rounded.Settings, str(R.string.settings), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }

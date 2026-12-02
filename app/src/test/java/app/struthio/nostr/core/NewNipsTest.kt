@@ -313,4 +313,26 @@ class NewNipsTest {
         assertEquals(listOf(url, "$url/"), reportIds("$url/"))
         assertNull(summarizeReports(emptyList(), 0))
     }
+
+    // NIP-51 sets
+
+    @Test
+    fun listsReadPublicAndPrivateEntries() {
+        val alice = Keys.publicKey(Keys.generate())
+        val bob = Keys.publicKey(Keys.generate())
+        val set = event(Kind.FOLLOW_SET, listOf(listOf("d", "abc"), listOf("title", "Friends"), listOf("p", alice)))
+        val list = parseList(set, private = listOf(listOf("p", bob), listOf("p", alice)))
+        assertEquals("Friends", list.title)
+        assertEquals(listOf(alice, bob), list.people)
+        assertEquals("30000:abc", list.key)
+        // No title: the older name tag, then the d tag.
+        assertEquals("abc", parseList(event(Kind.FOLLOW_SET, listOf(listOf("d", "abc")))).title)
+        val interests = parseList(event(Kind.INTERESTS, listOf(listOf("t", "#Nostr"), listOf("t", "art"))))
+        assertEquals(listOf("nostr", "art"), interests.hashtags)
+
+        val added = withEntry(set.tags, "p", bob, add = true)
+        assertEquals(listOf("d", "abc"), added.first())
+        assertEquals(listOf("p", bob), added.last())
+        assertTrue(withEntry(added, "p", alice, add = false).none { it.size > 1 && it[1] == alice })
+    }
 }

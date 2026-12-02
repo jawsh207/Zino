@@ -80,6 +80,15 @@ object Kind {
     /** NIP-37 draft: an unsigned event of another kind, encrypted to yourself. */
     const val DRAFT = 31234
 
+    /** NIP-51 follow set: a named group of people. */
+    const val FOLLOW_SET = 30000
+
+    /** NIP-51 interest set: a named group of hashtags. */
+    const val INTEREST_SET = 30015
+
+    /** NIP-51 interests: the hashtags you follow. */
+    const val INTERESTS = 10015
+
     /** NIP-37 private relays: where drafts go, the list itself encrypted to yourself. */
     const val PRIVATE_RELAYS = 10013
 

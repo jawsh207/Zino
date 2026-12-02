@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import app.struthio.nostr.core.Entity
 import app.struthio.nostr.core.Nip19
 import app.struthio.nostr.data.Core
+import app.struthio.nostr.data.FeedSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,6 +98,12 @@ sealed interface Screen {
 
     /** Muted words and hashtags. */
     data object Mutes : Screen
+
+    /** Your lists of people and hashtags (NIP-51). */
+    data object Lists : Screen
+
+    /** One list's feed. */
+    data class ListFeed(val title: String, val source: FeedSource) : Screen
 }
 
 /** Whether the screen this sits in is the one being looked at. Hidden screens stop playing media. */
@@ -290,6 +297,8 @@ fun App(core: Core, deepLink: MutableStateFlow<String?>) {
                                 Screen.EditProfile -> EditProfileScreen()
                                 Screen.Bookmarks -> BookmarksScreen()
                                 Screen.Mutes -> MutesScreen()
+                                Screen.Lists -> ListsScreen()
+                                is Screen.ListFeed -> ListFeedScreen(screen.title, screen.source)
                             }
                         }
                       }
