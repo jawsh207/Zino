@@ -68,6 +68,12 @@ object Kind {
     /** NIP-78 app data: Zino keeps the settings that follow an account here. */
     const val APP_DATA = 30078
 
+    /** NIP-37 draft: an unsigned event of another kind, encrypted to yourself. */
+    const val DRAFT = 31234
+
+    /** NIP-37 private relays: where drafts go, the list itself encrypted to yourself. */
+    const val PRIVATE_RELAYS = 10013
+
     val VIDEOS = setOf(VIDEO, SHORT_VIDEO, EDITABLE_VIDEO, EDITABLE_SHORT_VIDEO)
 
     /** Everything that shows as a post of its own in feeds. */

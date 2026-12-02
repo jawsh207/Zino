@@ -54,6 +54,7 @@ import app.struthio.nostr.core.isNip05Address
 import app.struthio.nostr.core.isPreviewable
 import app.struthio.nostr.core.mediaKind
 import app.struthio.nostr.core.normalizeRelay
+import app.struthio.nostr.core.parseTags
 import app.struthio.nostr.core.nowSeconds
 import app.struthio.nostr.core.parseFileMessage
 import app.struthio.nostr.core.parseLinkInfo
@@ -222,6 +223,8 @@ class Core(
     private var statsJob: Job? = null
     /** The pending save of shared settings, replaced by each new change. */
     private var settingsJob: Job? = null
+    /** Your private relays (NIP-37), where drafts go; empty until the list is found and opened. */
+    @Volatile private var privateRelays: List<String> = emptyList()
     private val statsFetched = HashMap<String, Long>()
     private val sessionSubs = java.util.concurrent.CopyOnWriteArrayList<Subscription>()
     private val followsLock = Mutex()
@@ -345,6 +348,8 @@ class Core(
                 dmRelays.value = e.tags.values("relay").mapNotNull(::normalizeRelay)
             }
             Kind.APP_DATA -> if (e.pubkey == me && e.tags.value("d") == SETTINGS_D) scope.launch { applySyncedSettings(e) }
+            Kind.DRAFT -> if (e.pubkey == me && e.tags.value("d") == NOTE_DRAFT_D) scope.launch { applyRelayDraft(e) }
+            Kind.PRIVATE_RELAYS -> if (e.pubkey == me) scope.launch { applyPrivateRelays(e) }
         }
     }
 
@@ -691,10 +696,11 @@ class Core(
         trustedSet.value = store.trusted()
     }
 
-    /** Takes up the account's mutes and bookmarks from the database. */
+    /** Takes up the account's mutes, bookmarks and private relays from the database. */
     private suspend fun applyCachedMutes(pubkey: String) {
         store.latest(pubkey, Kind.MUTES)?.let { applyMutes(it) }
         store.latest(pubkey, Kind.BOOKMARKS)?.let { applyBookmarks(it) }
+        store.latest(pubkey, Kind.PRIVATE_RELAYS)?.let { applyPrivateRelays(it) }
     }
 
     /** Refuses to sign in as someone who already has their own account on this phone. */
@@ -912,14 +918,15 @@ class Core(
             // Zino's settings go in the same request, by their `d` tag, not every app's data (NIP-78).
             val own = Filter(authors = listOf(pubkey), kinds = OWN_LISTS)
             val settings = Filter(authors = listOf(pubkey), kinds = listOf(Kind.APP_DATA), tags = mapOf("d" to listOf(SETTINGS_D)))
+            val draft = Filter(authors = listOf(pubkey), kinds = listOf(Kind.DRAFT), tags = mapOf("d" to listOf(NOTE_DRAFT_D)))
             val asked = (lookupRelays() + DEFAULT_RELAYS).toSet() + writeRelays()
-            pool.query(asked, listOf(own, settings), onEvent = ::ingest)
+            pool.query(asked, listOf(own, settings, draft), onEvent = ::ingest)
             delay(300)
             // The relay list usually arrives in that first round. Lists kept only on the
             // account's own relays can only be found by asking those relays too (NIP-65).
             val mine = writeRelays() + readRelays() - asked
             if (mine.isNotEmpty()) {
-                pool.query(mine, listOf(own, settings), onEvent = ::ingest)
+                pool.query(mine, listOf(own, settings, draft), onEvent = ::ingest)
                 delay(300)
             }
             sessionLoaded.value = true
@@ -1955,6 +1962,85 @@ class Core(
         changes.tryEmit(Unit)
     }
 
+    // Drafts on every device (NIP-37)
+
+    /** The unfinished new note, as last typed on this phone or taken from another device. */
+    fun noteDraft(): String = prefs.getString("note_draft", "").orEmpty()
+
+    /** Keeps the unfinished note on the phone as it's typed. */
+    fun keepNoteDraft(text: String) {
+        prefs.edit().putString("note_draft", text).putLong("note_draft_at", nowSeconds()).apply()
+    }
+
+    /**
+     * Saves the unfinished note to your relays, encrypted to yourself, when the writing screen is
+     * left. Once per visit, not per keystroke, so a signer app that asks before each signature
+     * asks only then. An empty draft is sent only to blank one already on relays, as NIP-37 marks a
+     * deleted draft with empty content.
+     */
+    fun sendNoteDraft() {
+        val active = signer.value ?: return
+        if (active is ReadOnlySigner) return
+        val text = noteDraft()
+        val sent = prefs.getString("note_draft_sent", "").orEmpty()
+        if (text == sent) return
+        // Marked at once, so leaving the screen right after posting doesn't send the same again.
+        prefs.edit().putString("note_draft_sent", text).apply()
+        scope.launch {
+            runCatching {
+                val at = nowSeconds()
+                val content = if (text.isBlank()) "" else active.nip44Encrypt(Draft(active.pubkey, at, Kind.NOTE, emptyList(), text).toJson(), active.pubkey)
+                val tags = listOf(listOf("d", NOTE_DRAFT_D), listOf("k", Kind.NOTE.toString()), listOf("expiration", (at + DRAFT_DAYS * 86400).toString()))
+                val event = active.sign(Draft(active.pubkey, at, Kind.DRAFT, tags, content))
+                // Drafts belong on private relays when you have them; otherwise your own, which only see ciphertext.
+                val relays = privateRelays.ifEmpty { writeRelays() }.toSet()
+                val result = pool.publishFirst(event, relays)
+                AppLog.add("draft to ${relays.size} relays: " + if (result.ok) "accepted" else "failed ${result.message}")
+                if (result.ok) {
+                    prefs.edit().putLong("note_draft_at", maxOf(at, prefs.getLong("note_draft_at", 0L))).apply()
+                    ingest(event, relays.first())
+                } else {
+                    error(result.message)
+                }
+            }.onFailure {
+                AppLog.add("could not save draft: ${it.message}")
+                // Not on relays after all: the next visit tries again.
+                if (prefs.getString("note_draft_sent", "") == text) prefs.edit().putString("note_draft_sent", sent).apply()
+            }
+        }
+    }
+
+    /** Forgets the unfinished note once it's posted, here and on your relays. */
+    fun clearNoteDraft() {
+        prefs.edit().remove("note_draft").putLong("note_draft_at", nowSeconds()).apply()
+        sendNoteDraft()
+    }
+
+    /**
+     * Takes up a draft saved on another device, when it's newer than the last change here. An
+     * empty one means it was posted or cleared there. A signer that would need to ask before
+     * decrypting is left alone.
+     */
+    private suspend fun applyRelayDraft(e: Event) {
+        if (e.createdAt <= prefs.getLong("note_draft_at", 0L) || e.isExpired()) return
+        val active = signer.value ?: return
+        val text = if (e.content.isBlank()) {
+            ""
+        } else {
+            val json = runCatching { active.nip44Decrypt(e.content, active.pubkey, background = true) }.getOrNull() ?: return
+            Event.parseRumor(json)?.takeIf { it.kind == Kind.NOTE && it.pubkey == active.pubkey }?.content ?: return
+        }
+        prefs.edit().putString("note_draft", text).putString("note_draft_sent", text).putLong("note_draft_at", e.createdAt).apply()
+    }
+
+    /** Takes up your private relays (NIP-37), whose list is encrypted to yourself. */
+    private suspend fun applyPrivateRelays(e: Event) {
+        val active = signer.value ?: return
+        val json = runCatching { active.nip44Decrypt(e.content, active.pubkey, background = true) }.getOrNull() ?: return
+        val list = runCatching { parseTags(org.json.JSONArray(json)) }.getOrNull() ?: return
+        privateRelays = list.filter { it.size >= 2 && it[0] == "relay" }.mapNotNull { normalizeRelay(it[1]) }
+    }
+
     /** Open Graph data for a link, cached on disk so that each site is asked once. */
     suspend fun linkInfo(url: String): LinkInfo? = withContext(Dispatchers.IO) {
         if (!isPreviewable(url)) return@withContext null
@@ -2453,6 +2539,10 @@ class Core(
         private const val RETRY_SAME_EVENT_S = 60 * 60L
         /** How long after the last settings change they're saved to relays. */
         private const val SETTINGS_DELAY_MS = 5_000L
+        /** The `d` tag of the new-note draft: Zino keeps one, like the writing screen does. */
+        private const val NOTE_DRAFT_D = "zino-note"
+        /** How long a draft stays on relays (NIP-40 expiration, as NIP-37 suggests). */
+        private const val DRAFT_DAYS = 90L
 
         /** Relays a request to vanish is sent to, at most. */
         private const val MAX_VANISH_RELAYS = 100
@@ -2463,7 +2553,7 @@ class Core(
         val DEFAULT_DM_RELAYS = listOf("wss://auth.nostr1.com", "wss://nos.lol")
         val DEFAULT_MEDIA_SERVERS = listOf("https://blossom.primal.net", "https://blossom.band")
 
-        val OWN_LISTS = listOf(Kind.METADATA, Kind.FOLLOWS, Kind.MUTES, Kind.BOOKMARKS, Kind.RELAYS, Kind.SEARCH_RELAYS, Kind.DM_RELAYS, Kind.MEDIA_SERVERS)
+        val OWN_LISTS = listOf(Kind.METADATA, Kind.FOLLOWS, Kind.MUTES, Kind.BOOKMARKS, Kind.RELAYS, Kind.SEARCH_RELAYS, Kind.DM_RELAYS, Kind.MEDIA_SERVERS, Kind.PRIVATE_RELAYS)
         val PUBLIC_LISTS = listOf(Kind.METADATA, Kind.FOLLOWS, Kind.RELAYS, Kind.DM_RELAYS, Kind.MEDIA_SERVERS)
         val STAT_KINDS = listOf(Kind.NOTE, Kind.REPOST, Kind.REACTION, Kind.COMMENT, Kind.ZAP_RECEIPT)
         val ALERT_KINDS = listOf(Kind.NOTE, Kind.COMMENT, Kind.REPOST, Kind.REACTION, Kind.ZAP_RECEIPT)
