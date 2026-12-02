@@ -382,7 +382,7 @@ fun CardRow(
         ListItemDefaults.colors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
             headlineColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            supportingTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            supportingColor = MaterialTheme.colorScheme.onSecondaryContainer,
             trailingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
         )
     } else {
