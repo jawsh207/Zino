@@ -531,4 +531,5 @@
     <string name="looking_for_apps">Looking for apps…</string>
     <string name="no_web_apps_found_for_this">No web apps found for this kind.</string>
     <string name="no_app_can_open_this">No app on this phone can open this</string>
+    <string name="suggested_by_relay_monitors">Suggested from relay monitors\' reports: online lately, free, and open without sign-in. Tap one to add it.</string>
 </resources>
