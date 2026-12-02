@@ -1,6 +1,7 @@
 /*
  * Private messages (NIP-17): the list of conversations, and the chat screen with bubbles grouped
- * by day, pictures and files, replies, emoji reactions, invoices and quoted posts.
+ * by day, pictures and files, replies, emoji reactions, invoices and quoted posts. A chat can be
+ * named; the name travels as a `subject` on the next message, as NIP-17 has no event for it.
  */
 package app.struthio.nostr.ui
 
@@ -18,6 +19,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -193,7 +196,7 @@ fun NewMessageScreen() {
     }
 }
 
-/** One conversation in the list: who it's with, the latest message, and how many are unread. */
+/** One conversation in the list: its name or who it's with, the latest message, and how many are unread. */
 @Composable
 private fun RoomRow(room: Room, unread: Int, shape: Shape, onClick: () -> Unit) {
     val core = LocalCore.current
@@ -202,7 +205,7 @@ private fun RoomRow(room: Room, unread: Int, shape: Shape, onClick: () -> Unit) 
     CardRow(shape, onClick,
         headlineContent = {
             Text(
-                room.members.joinToString(", ") { core.displayName(it) }.ifEmpty { str(R.string.note_to_self) },
+                room.subject ?: room.members.joinToString(", ") { core.displayName(it) }.ifEmpty { str(R.string.note_to_self) },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 fontWeight = if (unread > 0) FontWeight.Bold else null,
@@ -250,6 +253,10 @@ fun ChatScreen(room: String) {
     var sending by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf<FileMessage?>(null) }
+    val subject by liveQuery<String?>(null, room) { core.store.roomSubject(room) }
+    var renaming by remember { mutableStateOf(false) }
+    // A new name waits here until the next message carries it.
+    var newSubject by remember(room) { mutableStateOf<String?>(null) }
     LaunchedEffect(room) { others.forEach(core::wantProfile) }
     // Reading the conversation is what makes it read, including anything that arrives while it's open.
     LaunchedEffect(messages) { messages.firstOrNull()?.let { core.readRoom(room, it.createdAt) } }
@@ -283,7 +290,9 @@ fun ChatScreen(room: String) {
     LaunchedEffect(saving) { if (saving != null) saveFile.launch("zino-file") }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        BackBar(others.joinToString(", ") { core.displayName(it) })
+        BackBar(subject ?: others.joinToString(", ") { core.displayName(it) }.ifEmpty { str(R.string.note_to_self) }) {
+            IconButton({ renaming = true }) { Icon(Icons.Rounded.Edit, str(R.string.rename_chat)) }
+        }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             state = list,
@@ -314,6 +323,17 @@ fun ChatScreen(room: String) {
         }
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
           Column(Modifier.navigationBarsPadding()) {
+            newSubject?.let { name ->
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        str(R.string.new_name_x_goes_with_your_next_message, name),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton({ newSubject = null }) { Icon(Icons.Rounded.Close, str(R.string.cancel)) }
+                }
+            }
             replyTo?.let { target ->
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     ReplyQuote(target, Modifier.weight(1f))
@@ -349,9 +369,10 @@ fun ChatScreen(room: String) {
                         sending = true
                         scope.act(nav) {
                             try {
-                                core.sendMessage(members, text.trim(), replyTo)
+                                core.sendMessage(members, text.trim(), replyTo, newSubject)
                                 text = ""
                                 replyTo = null
+                                newSubject = null
                             } finally {
                                 sending = false
                             }
@@ -374,7 +395,27 @@ fun ChatScreen(room: String) {
         )
     }
     picking?.let { dm -> EmojiSheet(onPick = { picking = null; react(dm, it) }, onDismiss = { picking = null }) }
+    if (renaming) {
+        var name by remember { mutableStateOf(newSubject ?: subject.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { renaming = false },
+            title = { Text(str(R.string.rename_chat)) },
+            text = {
+                OutlinedTextField(name, { name = it.take(MAX_SUBJECT) }, label = { Text(str(R.string.chat_name)) }, singleLine = true)
+            },
+            confirmButton = {
+                TextButton({
+                    renaming = false
+                    newSubject = name.trim().takeIf { it.isNotEmpty() && it != subject }
+                }) { Text(str(R.string.save)) }
+            },
+            dismissButton = { TextButton({ renaming = false }) { Text(str(R.string.cancel)) } },
+        )
+    }
 }
+
+/** The longest chat name, as NIP-14 suggests for subjects. */
+private const val MAX_SUBJECT = 80
 
 /** Long press on a message: a quick reaction, any emoji, reply, or copy. */
 @Composable

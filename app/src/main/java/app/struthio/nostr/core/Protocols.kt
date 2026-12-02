@@ -41,7 +41,7 @@ fun threadRef(event: Event): ThreadRef {
     return ThreadRef(eTags.first()[1], eTags.last()[1])
 }
 
-/** Tags for a reply: NIP-10 under a kind 1 note, NIP-22 for anything else. */
+/** Tags for a reply: NIP-10 (and NIP-14's subject) under a kind 1 note, NIP-22 for anything else. */
 fun replyTags(parent: Event, hint: String): Pair<Int, Tags> {
     val tags = ArrayList<List<String>>()
     if (parent.kind == Kind.NOTE) {
@@ -53,6 +53,8 @@ fun replyTags(parent: Event, hint: String): Pair<Int, Tags> {
             tags += listOf("e", parent.id, hint, "reply", parent.pubkey)
         }
         (parent.tags.values("p") + parent.pubkey).distinct().forEach { tags += listOf("p", it) }
+        // NIP-14: a reply keeps the subject of what it answers.
+        subjectOf(parent.tags)?.let { tags += listOf("subject", replySubject(it)) }
         return Kind.NOTE to tags
     }
     if (parent.kind == Kind.COMMENT) {

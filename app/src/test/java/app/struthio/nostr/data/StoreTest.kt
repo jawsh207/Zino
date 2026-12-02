@@ -132,6 +132,19 @@ class StoreTest {
     }
 
     @Test
+    fun theNewestChatNameCounts() {
+        val room = roomKey(setOf(alice.pubkey, bob.pubkey))
+        store.addDm(Dm("a".repeat(64), room, bob.pubkey, 100, "hi", null))
+        assertNull(store.rooms(alice.pubkey).single().subject)
+        store.setRoomSubject(room, "Trip", 200)
+        // An older name arriving late doesn't replace a newer one.
+        store.setRoomSubject(room, "Old", 150)
+        assertEquals("Trip", store.roomSubject(room))
+        store.setRoomSubject(room, "Trip 2", 300)
+        assertEquals("Trip 2", store.rooms(alice.pubkey).single().subject)
+    }
+
+    @Test
     fun wrapsAreOpenedOnce() {
         assertFalse(store.hasWrap("w"))
         store.addWrap("w")

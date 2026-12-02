@@ -1,7 +1,7 @@
 /*
  * How the richer post kinds are read: picture posts (NIP-68), video posts (NIP-71), long-form
- * articles (NIP-23), media details from imeta tags (NIP-92), and which posts belong under each tab
- * on a profile.
+ * articles (NIP-23), subjects on notes (NIP-14), media details from imeta tags (NIP-92), and which
+ * posts belong under each tab on a profile.
  */
 package app.struthio.nostr.core
 
@@ -31,6 +31,16 @@ fun addressOf(event: Event): String = "${event.kind}:${event.pubkey}:${event.tag
 
 /** A post's `title` tag, if it has one. */
 fun titleOf(event: Event): String? = event.tags.value("title")?.trim()?.takeIf { it.isNotEmpty() }
+
+/** A note's or private message's NIP-14 `subject`, if it has one. */
+fun subjectOf(tags: Tags): String? = tags.value("subject")?.trim()?.takeIf { it.isNotEmpty() }
+
+/**
+ * The subject a reply carries (NIP-14): the same, with "Re: " in front unless it's already there,
+ * so a long thread doesn't pile up "Re: Re: Re:".
+ */
+fun replySubject(subject: String): String =
+    if (subject.startsWith("re:", ignoreCase = true)) subject else "Re: $subject"
 
 /** NIP-68: the pictures of a picture post, in order. Only the image types the NIP accepts. */
 fun pictures(event: Event): List<Media> = imetas(event).mapNotNull { meta ->
