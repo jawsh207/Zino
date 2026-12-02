@@ -262,7 +262,7 @@ fun ComposeScreen(quoteId: String?) {
     val core = LocalCore.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
-    val draft = remember { NoteDraft(if (quoteId == null) core.prefs.getString("note_draft", "").orEmpty() else "") }
+    val draft = remember { NoteDraft(if (quoteId == null) core.noteDraft() else "") }
     var sending by remember { mutableStateOf(false) }
     var sensitive by remember { mutableStateOf(false) }
     val attached = remember { mutableStateListOf<Upload>() }
@@ -272,7 +272,11 @@ fun ComposeScreen(quoteId: String?) {
         // Saved as it is typed, so leaving the screen or the app loses nothing.
         LaunchedEffect(text) {
             delay(400)
-            core.prefs.edit().putString("note_draft", text).apply()
+            if (text != core.noteDraft()) core.keepNoteDraft(text)
+        }
+        // Your other devices get it when you leave (NIP-37).
+        DisposableEffect(Unit) {
+            onDispose { core.sendNoteDraft() }
         }
     }
     val quoted by produceState<Event?>(null, quoteId) {
@@ -313,7 +317,7 @@ fun ComposeScreen(quoteId: String?) {
                                 core.postPoll(body, building.filled, building.multiple, building.days?.let { nowSeconds() + it * 86400L })
                             } else if (target != null) core.quote(target, body, attached.toList()) else core.postNote(body, attached.toList(), sensitive)
                             if (quoteId == null) {
-                                core.prefs.edit().remove("note_draft").apply()
+                                core.clearNoteDraft()
                                 draft.clear()
                             }
                             nav.pop()

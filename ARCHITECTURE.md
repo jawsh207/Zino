@@ -83,6 +83,8 @@ Deletions (NIP-09) remove the events they point at, but only when the author mat
 
 **Settings on every device (NIP-78).** Link previews, video embeds, the trusted network filter, the starting zap amount and the lookup relays follow the account to other devices. `data/SyncedSettings.kt` packs them, and Core saves them in a kind 30078 event (`d` tag `zino/settings`), encrypted to yourself, five seconds after the last change. On start the newest one is fetched with your other lists and taken up if it's newer than what the phone has. Settings about the phone itself, like how often to check for notifications, stay on it. Read-only accounts keep everything on the phone.
 
+**Drafts on every device (NIP-37).** The unfinished new note is kept on the phone as it's typed. When the writing screen is left, Core sends it to your relays as a kind 31234 draft, encrypted to yourself and set to expire after 90 days, so another device picks it up on start if it's newer than its own. Once per visit rather than per keystroke, so a signer app that asks before signing asks only then. Posting sends an empty draft, which NIP-37 reads as deleted. Drafts go to your private relays (kind 10013) when you have them, otherwise to your own relays, which only see ciphertext.
+
 Secrets, like your private key and wallet link, are not in the database. `data/Secure.kt` encrypts them with a key kept in Android's hardware Keystore.
 
 ## Feeds

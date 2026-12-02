@@ -41,6 +41,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | 24 | Metadata fields |
 | 25 | Reactions |
 | 36 | Content warnings |
+| 37 | The unfinished note follows you to other devices, encrypted to yourself |
 | 40 | Expiration |
 | 42 | Relay authentication, only when a relay demands it |
 | 45 | Follower counts |
