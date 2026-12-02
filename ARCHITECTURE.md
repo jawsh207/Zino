@@ -206,6 +206,7 @@ The mute list (NIP-51, kind 10000) can hold people (`p`), words (`word`) and has
 
 - **Uploads.** `data/Media.kt` uploads to Blossom servers (NIP-B7). Photos are turned upright and re-encoded first, which removes location and other hidden details.
 - **Blurred previews.** Posts can include a blurhash for each picture in its imeta tag (NIP-92). `core/Blurhash.kt` paints it as a tiny picture, which `NetImage` stretches over the picture's space until the real one has loaded.
+- **Voice messages (NIP-A0).** `ui/Voice.kt` plays kind 1222 voice posts and kind 1244 voice replies (tagged like NIP-22 comments, so they sit in threads with them), drawing the waveform from the imeta tag when there is one. Recording uses Android's `MediaRecorder`: AAC in an .m4a file, up to a minute, with the level sampled ten times a second as the waveform. The file waits in the cache only until it's sent. From the writing screen it's uploaded and posted as kind 1222; in a chat it goes as an encrypted file message (kind 15), and is decrypted into memory to play. The player is made, prepared and released on a thread of its own, for the same reason as videos.
 - **Downloads.** Pictures are fetched with `net/Http.kt`. They're cached on disk, and decoded pictures are kept in memory (`Images` in `ui/Common.kt`).
 
 ## Text and languages
@@ -233,6 +234,7 @@ Some text still comes in English from places that can't use Android resources: w
 | Settings, accounts, profile editing, sign-in | `ui/Settings.kt` |
 | Muted words and hashtags | `ui/Mutes.kt` |
 | QR scanning and codes | `ui/Qr.kt` |
+| Voice message player and recorder | `ui/Voice.kt` |
 | Theme, fonts, colours | `ui/Theme.kt` |
 | Shared pieces (avatars, images, rows, times) | `ui/Common.kt`, `ui/Bars.kt` |
 

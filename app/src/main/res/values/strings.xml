@@ -495,4 +495,14 @@
     <string name="chat_name">Chat name</string>
     <string name="new_name_x_goes_with_your_next_message">New name “%1$s” goes out with your next message</string>
     <string name="highlighted_from_x">Highlighted from %1$s</string>
+    <string name="voice_message">Voice message</string>
+    <string name="play_voice_message">Play voice message</string>
+    <string name="pause">Pause</string>
+    <string name="could_not_play">Can\'t play</string>
+    <string name="record">Record</string>
+    <string name="stop_recording">Stop recording</string>
+    <string name="record_a_voice_message">Record a voice message</string>
+    <string name="zino_needs_the_microphone_to_record">Zino needs the microphone to record. It\'s used only while you record.</string>
+    <string name="allow_microphone">Allow microphone</string>
+    <string name="voice_message_posted">Voice message posted</string>
 </resources>

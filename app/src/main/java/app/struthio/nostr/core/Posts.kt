@@ -1,7 +1,7 @@
 /*
  * How the richer post kinds are read: picture posts (NIP-68), video posts (NIP-71), long-form
- * articles (NIP-23), subjects on notes (NIP-14), highlights (NIP-84), media details from imeta tags
- * (NIP-92), and which posts belong under each tab on a profile.
+ * articles (NIP-23), subjects on notes (NIP-14), highlights (NIP-84), voice messages (NIP-A0), media
+ * details from imeta tags (NIP-92), and which posts belong under each tab on a profile.
  */
 package app.struthio.nostr.core
 
@@ -60,6 +60,24 @@ fun highlightOf(event: Event): Highlight {
         url,
     )
 }
+
+/** A voice message (NIP-A0): where the recording is, how long it runs, and its waveform (0 to 100). */
+class Voice(val url: String, val seconds: Int?, val waveform: List<Int>)
+
+/** Reads a voice message: the address is the content; length and waveform come from its imeta tag. */
+fun voiceOf(event: Event): Voice? {
+    val url = event.content.trim().takeIf { it.startsWith("https://") && ' ' !in it } ?: return null
+    val meta = imetas(event).firstOrNull { it.one("url") == url } ?: imetas(event).firstOrNull()
+    return Voice(
+        url,
+        meta?.one("duration")?.toFloatOrNull()?.toInt()?.takeIf { it > 0 },
+        meta?.one("waveform")?.split(' ')?.mapNotNull { it.toFloatOrNull()?.toInt() }.orEmpty(),
+    )
+}
+
+/** The imeta tag for a voice message this phone recorded (NIP-A0, NIP-92). */
+fun voiceImeta(url: String, sha256: String, size: Int, seconds: Int, waveform: List<Int>): List<String> =
+    listOf("imeta", "url $url", "m audio/mp4", "x $sha256", "size $size", "duration $seconds", "waveform " + waveform.joinToString(" "))
 
 /** A note's or private message's NIP-14 `subject`, if it has one. */
 fun subjectOf(tags: Tags): String? = tags.value("subject")?.trim()?.takeIf { it.isNotEmpty() }
@@ -153,7 +171,7 @@ enum class ProfileTab(val label: String, val empty: String) {
         // Their own posts: notes, polls, pictures, videos and articles that start something.
         POSTS -> event.kind in Kind.POSTS && threadRef(event).root == null
         // Answers to others: replying notes (NIP-10) and comments (NIP-22).
-        REPLIES -> (event.kind == Kind.NOTE || event.kind == Kind.COMMENT) && threadRef(event).root != null
+        REPLIES -> (event.kind == Kind.NOTE || event.kind in Kind.COMMENTS) && threadRef(event).root != null
         // NIP-18 reposts, of notes or of anything else.
         BOOSTS -> event.kind == Kind.REPOST || event.kind == Kind.GENERIC_REPOST
         GALLERY -> galleryMedia(event).isNotEmpty()

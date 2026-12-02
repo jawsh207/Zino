@@ -1,7 +1,7 @@
 /*
  * How a post looks everywhere: its header, its subject (NIP-14), its text with working links,
  * mentions and custom emoji, its pictures, videos, polls, invoices and quoted posts, highlights
- * (NIP-84), a content warning when there is one, and the buttons to reply, boost, react and zap.
+ * (NIP-84), voice messages (NIP-A0), a content warning when there is one, and the buttons to reply, boost, react and zap.
  */
 package app.struthio.nostr.ui
 
@@ -99,6 +99,7 @@ import app.struthio.nostr.core.pictures
 import app.struthio.nostr.core.titleOf
 import app.struthio.nostr.core.subjectOf
 import app.struthio.nostr.core.highlightOf
+import app.struthio.nostr.core.voiceOf
 import app.struthio.nostr.core.videoPost
 import app.struthio.nostr.core.parseContent
 import app.struthio.nostr.core.parsePoll
@@ -259,6 +260,11 @@ fun NoteBody(event: Event, detail: Boolean = false, inQuote: Boolean = false) {
     }
     if (event.kind == Kind.HIGHLIGHT) {
         HighlightBody(event, detail, inQuote)
+        return
+    }
+    if (event.kind == Kind.VOICE || event.kind == Kind.VOICE_REPLY) {
+        val voice = remember(event.id) { voiceOf(event) }
+        if (voice != null) VoicePlayer(voice.url, voice.seconds, voice.waveform) else NoteContent(event, detail, inQuote)
         return
     }
     NoteContent(event, detail, inQuote)

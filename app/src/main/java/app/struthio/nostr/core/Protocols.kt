@@ -21,7 +21,7 @@ data class ThreadRef(val root: String?, val parent: String?, val rootAuthor: Str
  * root with capital tags, notes with `root`/`reply` markers or, in older notes, by tag order.
  */
 fun threadRef(event: Event): ThreadRef {
-    if (event.kind == Kind.COMMENT) {
+    if (event.kind in Kind.COMMENTS) {
         // A comment on an article or editable video may name its root only by address (A).
         val root = event.tags.first("E")?.get(1) ?: event.tags.first("A")?.get(1)
         val parent = event.tags.first("e")?.get(1) ?: event.tags.first("a")?.get(1)
@@ -57,7 +57,7 @@ fun replyTags(parent: Event, hint: String): Pair<Int, Tags> {
         subjectOf(parent.tags)?.let { tags += listOf("subject", replySubject(it)) }
         return Kind.NOTE to tags
     }
-    if (parent.kind == Kind.COMMENT) {
+    if (parent.kind in Kind.COMMENTS) {
         parent.tags.filter { it.isNotEmpty() && it[0] in setOf("E", "A", "I", "K", "P") }.forEach { tags += it }
     } else {
         tags += listOf("E", parent.id, hint, parent.pubkey)
