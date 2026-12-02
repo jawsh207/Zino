@@ -512,7 +512,6 @@
         <item quantity="other">%1$d, last report %2$s</item>
     </plurals>
     <string name="time_to_connect">Time to connect</string>
-    <string name="x_ms">%1$d ms</string>
     <string name="network">Network</string>
     <string name="reported_by_outside_monitors">Reported in the last two days by monitors that check relays from their own servers (NIP-66).</string>
 </resources>
