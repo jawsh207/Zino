@@ -55,6 +55,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | 56 | Reports |
 | 57 | Zaps, including split tags and receipt validation |
 | 65 | Relay lists and the outbox model |
+| 66 | What relay monitors report about a relay, on its details screen |
 | 77 | Negentropy: catching up on messages and notifications by comparing lists with relays |
 | 78 | Settings that follow your account to other devices, encrypted to yourself |
 | 84 | Highlights in feeds, with the post, article or page they came from |

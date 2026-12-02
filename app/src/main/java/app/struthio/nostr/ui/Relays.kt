@@ -1,13 +1,15 @@
 /*
  * Relay screens: editing your general (NIP-65), messaging, search and profile lookup relays, each
  * with how it's answering, and a details screen per relay with its own information (NIP-11), data
- * use and uptime.
+ * use and uptime, and what relay monitors report about it (NIP-66).
  */
 package app.struthio.nostr.ui
 
 import app.struthio.nostr.str
 import app.struthio.nostr.R
 import app.struthio.nostr.core.parseContent
+import app.struthio.nostr.core.MonitorSummary
+import app.struthio.nostr.plural
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -281,6 +283,7 @@ fun RelayInfoScreen(url: String) {
     val signedIn = remember(ping) { core.pool.signedIn(url) }
     val refused = remember(ping) { core.pool.signInRefused(url) }
     val uses by produceState(emptyList<String>(), url) { value = withContext(Dispatchers.IO) { core.relayUses(url) } }
+    val reports by produceState<MonitorSummary?>(null, url) { value = runCatching { core.relayReports(url) }.getOrNull() }
     val open = { link: String ->
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
         Unit
@@ -319,6 +322,20 @@ fun RelayInfoScreen(url: String) {
                     usage.uptime?.let { Fact(str(R.string.uptime), str(R.string.x_reached_x_of_x_tries, it, usage.reached, usage.tries)) }
                     Text(
                         str(R.string.measured_from_zino_s_own_connections),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            reports?.let { r ->
+                Section(str(R.string.seen_by_relay_monitors)) {
+                    Fact(str(R.string.monitors), plural(R.plurals.x_monitors_last_x, r.monitors, r.monitors, relativeTime(r.newest)))
+                    r.openMs?.let { Fact(str(R.string.time_to_connect), str(R.string.x_ms, it)) }
+                    r.payment?.let { Fact(str(R.string.cost), if (it) str(R.string.payment_required) else str(R.string.free)) }
+                    r.auth?.let { Fact(str(R.string.sign_in), if (it) str(R.string.required) else str(R.string.not_required)) }
+                    r.network?.takeIf { it != "clearnet" }?.let { Fact(str(R.string.network), it) }
+                    Text(
+                        str(R.string.reported_by_outside_monitors),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

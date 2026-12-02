@@ -284,4 +284,33 @@ class NewNipsTest {
         val reply = event(Kind.VOICE_REPLY, replyTags, url)
         assertNotNull(threadRef(reply).root)
     }
+
+    // NIP-66
+
+    @Test
+    fun monitorReportsAreSummed() {
+        val other = LocalSigner(Keys.generate())
+        val third = LocalSigner(Keys.generate())
+        val url = "wss://relay.example"
+        fun report(by: LocalSigner, at: Long, rtt: String, vararg extra: List<String>) =
+            by.signNow(Draft(by.pubkey, at, RELAY_REPORT, listOf(listOf("d", "$url/"), listOf("rtt-open", rtt)) + extra, ""))
+        val reports = listOf(
+            report(signer, 1000, "900", listOf("R", "!payment"), listOf("N", "42")),
+            // A newer report from the same monitor replaces its older one.
+            report(signer, 2000, "100", listOf("R", "!payment"), listOf("N", "1")),
+            report(other, 1500, "300", listOf("R", "payment")),
+            report(third, 1800, "200", listOf("R", "!payment"), listOf("R", "auth")),
+            // Too old to count.
+            report(LocalSigner(Keys.generate()), 10, "5"),
+        )
+        val summary = summarizeReports(reports, since = 500)!!
+        assertEquals(3, summary.monitors)
+        assertEquals(2000L, summary.newest)
+        assertEquals(200, summary.openMs)
+        assertEquals(false, summary.payment)
+        assertEquals(true, summary.auth)
+        assertEquals(listOf(1), summary.nips)
+        assertEquals(listOf(url, "$url/"), reportIds("$url/"))
+        assertNull(summarizeReports(emptyList(), 0))
+    }
 }

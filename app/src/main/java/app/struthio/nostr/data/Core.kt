@@ -67,6 +67,10 @@ import app.struthio.nostr.core.reactionGlyph
 import app.struthio.nostr.core.customGlyph
 import app.struthio.nostr.core.replyTags
 import app.struthio.nostr.core.subjectOf
+import app.struthio.nostr.core.MonitorSummary
+import app.struthio.nostr.core.RELAY_REPORT
+import app.struthio.nostr.core.reportIds
+import app.struthio.nostr.core.summarizeReports
 import app.struthio.nostr.core.voiceImeta
 import app.struthio.nostr.core.reportTags
 import app.struthio.nostr.core.roomOf
@@ -1756,6 +1760,21 @@ class Core(
         root
     }
 
+    /**
+     * What relay monitors reported about [url] in the last two days (NIP-66), asked from the lookup
+     * relays, where monitors publish widely. Kept only for the screen, not stored: reports are
+     * many and go stale within hours.
+     */
+    suspend fun relayReports(url: String): MonitorSummary? = withContext(Dispatchers.IO) {
+        val since = nowSeconds() - REPORT_DAYS * 86400
+        val found = ArrayList<Event>()
+        pool.query(
+            (lookupRelays() + DEFAULT_RELAYS).toSet(),
+            listOf(Filter(kinds = listOf(RELAY_REPORT), tags = mapOf("d" to reportIds(url)), since = since, limit = 100)),
+        ) { e, _ -> synchronized(found) { found += e } }
+        summarizeReports(synchronized(found) { found.toList() }, since)
+    }
+
     /** An addressable event (article, editable video) from its `kind:pubkey:d` address. */
     suspend fun fetchAddress(address: String, hints: List<String> = emptyList()): Event? {
         val parts = address.split(':', limit = 3)
@@ -2555,6 +2574,8 @@ class Core(
         private const val SETTINGS_DELAY_MS = 5_000L
         /** The `d` tag of the new-note draft: Zino keeps one, like the writing screen does. */
         private const val NOTE_DRAFT_D = "zino-note"
+        /** How far back relay monitors' reports count (NIP-66). */
+        const val REPORT_DAYS = 2L
         /** How long a draft stays on relays (NIP-40 expiration, as NIP-37 suggests). */
         private const val DRAFT_DAYS = 90L
 
