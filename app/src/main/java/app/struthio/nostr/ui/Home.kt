@@ -133,7 +133,8 @@ private fun SearchPill(onSearch: () -> Unit, onLists: () -> Unit, onSettings: ()
     Surface(
         onClick = onSearch,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        // White in light mode, like the search bar in the system Settings app.
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         modifier = Modifier.fillMaxWidth().height(56.dp),
     ) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
