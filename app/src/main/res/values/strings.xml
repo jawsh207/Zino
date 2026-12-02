@@ -505,4 +505,13 @@
     <string name="zino_needs_the_microphone_to_record">Zino needs the microphone to record. It\'s used only while you record.</string>
     <string name="allow_microphone">Allow microphone</string>
     <string name="voice_message_posted">Voice message posted</string>
+    <string name="seen_by_relay_monitors">Seen by relay monitors</string>
+    <string name="monitors">Monitors</string>
+    <plurals name="x_monitors_last_x">
+        <item quantity="one">%1$d, last report %2$s</item>
+        <item quantity="other">%1$d, last report %2$s</item>
+    </plurals>
+    <string name="time_to_connect">Time to connect</string>
+    <string name="network">Network</string>
+    <string name="reported_by_outside_monitors">Reported in the last two days by monitors that check relays from their own servers (NIP-66).</string>
 </resources>
