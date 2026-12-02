@@ -218,6 +218,7 @@ private fun RoomRow(room: Room, unread: Int, shape: Shape, onClick: () -> Unit) 
             }
         },
         leadingContent = { UnreadAvatar(first, unread > 0) },
+        highlighted = unread > 0,
     )
 }
 
