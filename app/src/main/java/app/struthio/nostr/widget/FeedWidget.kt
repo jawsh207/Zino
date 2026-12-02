@@ -198,6 +198,8 @@ private class FeedList(private val context: Context) : RemoteViewsService.Remote
      */
     private fun preview(event: Event, name: (String) -> String): String {
         if (event.kind == Kind.ARTICLE) titleOf(event)?.let { return it }
+        // A voice message's content is only the recording's address.
+        if (event.kind == Kind.VOICE) return str(R.string.voice_message)
         val media = noteImages(event).map { it.url }.toSet() + noteVideos(event)
         val text = buildString {
             for (part in parseContent(event.content)) when (part) {

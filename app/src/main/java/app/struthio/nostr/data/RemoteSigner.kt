@@ -79,8 +79,8 @@ class RemoteSigner(
         return event
     }
 
-    /** Asks the signer to encrypt text to [peer]. */
-    override suspend fun nip44Encrypt(plaintext: String, peer: String): String =
+    /** Asks the signer to encrypt text to [peer]. A remote signer never prompts here, so [background] changes nothing. */
+    override suspend fun nip44Encrypt(plaintext: String, peer: String, background: Boolean): String =
         session.request("nip44_encrypt", listOf(peer, plaintext))
 
     /** Asks the signer to decrypt text from [peer]. */

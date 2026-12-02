@@ -76,7 +76,7 @@ data class Alert(val event: Event, val actor: String, val msats: Long, val comme
     /** The note to open for this alert. */
     val target: String?
         get() = when (event.kind) {
-            Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY -> event.id
+            Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY, Kind.HIGHLIGHT -> event.id
             else -> event.tags.values("e").lastOrNull()
         }
 
@@ -85,6 +85,7 @@ data class Alert(val event: Event, val actor: String, val msats: Long, val comme
         Kind.REACTION -> "$name reacted ${(reactionGlyph(event.content) ?: customGlyph(event.content, event.tags)).orEmpty()}".trim()
         Kind.REPOST, Kind.GENERIC_REPOST -> "$name boosted your note"
         Kind.ZAP_RECEIPT -> "$name zapped ${msats / 1000} sats"
+        Kind.HIGHLIGHT -> str(R.string.x_highlighted_your_post, name)
         else -> "$name replied or mentioned you"
     }
 
@@ -881,7 +882,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         const val AUTHOR_KINDS = "$POST_KINDS,16,1111,1244"
         const val THREAD_KINDS = "1,20,21,22,1068,1111,1222,1244,9802,30023,34235,34236"
 
-        val NOTIFYING = setOf(Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY, Kind.REPOST, Kind.GENERIC_REPOST, Kind.REACTION, Kind.ZAP_RECEIPT)
+        val NOTIFYING = setOf(Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY, Kind.HIGHLIGHT, Kind.REPOST, Kind.GENERIC_REPOST, Kind.REACTION, Kind.ZAP_RECEIPT)
     }
 }
 

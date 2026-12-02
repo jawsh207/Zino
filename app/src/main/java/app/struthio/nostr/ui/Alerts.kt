@@ -1,6 +1,6 @@
 /*
- * The Notifications tab: replies, mentions, reactions, boosts and zaps from other people, newest
- * first, with unread ones marked.
+ * The Notifications tab: replies, mentions, reactions, boosts, zaps and highlights of your posts from
+ * other people, newest first, with unread ones marked.
  */
 package app.struthio.nostr.ui
 
@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +73,7 @@ private fun AlertRow(alert: Alert, unread: Boolean, shape: Shape) {
         Kind.REACTION -> Icons.Rounded.Favorite
         Kind.REPOST, Kind.GENERIC_REPOST -> Icons.Rounded.Repeat
         Kind.ZAP_RECEIPT -> Icons.Rounded.Bolt
+        Kind.HIGHLIGHT -> Icons.Rounded.FormatQuote
         else -> Icons.Outlined.ChatBubbleOutline
     }
     val headline = alert.headline(name)
