@@ -570,7 +570,7 @@ fun ZapSheet(event: Event?, recipient: String, onDismiss: () -> Unit) {
     val nav = LocalNav.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var amount by remember { mutableStateOf(core.prefs.getLong("zap_default", 100L).toString()) }
+    var amount by remember { mutableStateOf(core.zapDefault().toString()) }
     var comment by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -597,7 +597,7 @@ fun ZapSheet(event: Event?, recipient: String, onDismiss: () -> Unit) {
                     busy = true
                     scope.act(nav) {
                         try {
-                            core.prefs.edit().putLong("zap_default", sats).apply()
+                            core.setZapDefault(sats)
                             val invoices = core.zap(event, recipient.takeIf { event == null }, sats, comment)
                             invoices.firstOrNull()?.let { invoice ->
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("lightning:$invoice")))

@@ -65,6 +65,9 @@ object Kind {
     /** NIP-46 remote signing messages. */
     const val NOSTR_CONNECT = 24133
 
+    /** NIP-78 app data: Zino keeps the settings that follow an account here. */
+    const val APP_DATA = 30078
+
     val VIDEOS = setOf(VIDEO, SHORT_VIDEO, EDITABLE_VIDEO, EDITABLE_SHORT_VIDEO)
 
     /** Everything that shows as a post of its own in feeds. */
