@@ -220,6 +220,8 @@ class Core(
     private var profileJob: Job? = null
     private val wantedStats = LinkedHashSet<String>()
     private var statsJob: Job? = null
+    /** The pending save of shared settings, replaced by each new change. */
+    private var settingsJob: Job? = null
     private val statsFetched = HashMap<String, Long>()
     private val sessionSubs = java.util.concurrent.CopyOnWriteArrayList<Subscription>()
     private val followsLock = Mutex()
@@ -342,6 +344,7 @@ class Core(
             Kind.DM_RELAYS -> if (e.pubkey == me) {
                 dmRelays.value = e.tags.values("relay").mapNotNull(::normalizeRelay)
             }
+            Kind.APP_DATA -> if (e.pubkey == me && e.tags.value("d") == SETTINGS_D) scope.launch { applySyncedSettings(e) }
         }
     }
 
@@ -906,15 +909,17 @@ class Core(
     private fun startSession() {
         val pubkey = me ?: return
         scope.launch {
+            // Zino's settings go in the same request, by their `d` tag, not every app's data (NIP-78).
             val own = Filter(authors = listOf(pubkey), kinds = OWN_LISTS)
+            val settings = Filter(authors = listOf(pubkey), kinds = listOf(Kind.APP_DATA), tags = mapOf("d" to listOf(SETTINGS_D)))
             val asked = (lookupRelays() + DEFAULT_RELAYS).toSet() + writeRelays()
-            pool.query(asked, listOf(own), onEvent = ::ingest)
+            pool.query(asked, listOf(own, settings), onEvent = ::ingest)
             delay(300)
             // The relay list usually arrives in that first round. Lists kept only on the
             // account's own relays can only be found by asking those relays too (NIP-65).
             val mine = writeRelays() + readRelays() - asked
             if (mine.isNotEmpty()) {
-                pool.query(mine, listOf(own), onEvent = ::ingest)
+                pool.query(mine, listOf(own, settings), onEvent = ::ingest)
                 delay(300)
             }
             sessionLoaded.value = true
@@ -1891,13 +1896,64 @@ class Core(
     fun linkPreviewsEnabled() = prefs.getBoolean("link_previews", true)
 
     /** Turns link previews on or off. */
-    fun setLinkPreviews(on: Boolean) = prefs.edit().putBoolean("link_previews", on).apply()
+    fun setLinkPreviews(on: Boolean) {
+        prefs.edit().putBoolean("link_previews", on).apply()
+        settingsChanged()
+    }
 
     /** Off unless chosen, as playing loads the video site's own player and its tracking. */
     fun videoEmbedsEnabled() = prefs.getBoolean("video_embeds", false)
 
     /** Turns playing videos from other sites in the app on or off. */
-    fun setVideoEmbeds(on: Boolean) = prefs.edit().putBoolean("video_embeds", on).apply()
+    fun setVideoEmbeds(on: Boolean) {
+        prefs.edit().putBoolean("video_embeds", on).apply()
+        settingsChanged()
+    }
+
+    /** The amount a zap starts at, in sats. */
+    fun zapDefault() = prefs.getLong("zap_default", 100L)
+
+    /** Remembers the last zap amount as the next one's starting point. */
+    fun setZapDefault(sats: Long) {
+        if (sats == zapDefault()) return
+        prefs.edit().putLong("zap_default", sats).apply()
+        settingsChanged()
+    }
+
+    // Settings on every device (NIP-78)
+
+    /**
+     * Saves the shared settings to your relays a few seconds after the last change, so flipping
+     * a switch back and forth sends one event. Read-only accounts keep settings on the phone.
+     */
+    private fun settingsChanged() {
+        val active = signer.value ?: return
+        if (active is ReadOnlySigner) return
+        settingsJob?.cancel()
+        settingsJob = scope.launch {
+            delay(SETTINGS_DELAY_MS)
+            runCatching {
+                val at = nowSeconds()
+                // Marked first, so our own event coming back from a relay isn't applied again.
+                prefs.edit().putLong("settings_at", at).apply()
+                val content = active.nip44Encrypt(packSettings(prefs), active.pubkey)
+                publish(Draft(active.pubkey, at, Kind.APP_DATA, listOf(listOf("d", SETTINGS_D)), content))
+            }.onFailure { AppLog.add("could not save settings: ${it.message}") }
+        }
+    }
+
+    /**
+     * Takes up settings saved by another device, when they're newer than ours. A signer that would
+     * need to ask before decrypting is left alone; the settings wait until next time.
+     */
+    private suspend fun applySyncedSettings(e: Event) {
+        if (e.createdAt <= prefs.getLong("settings_at", 0L)) return
+        val active = signer.value ?: return
+        val json = runCatching { active.nip44Decrypt(e.content, active.pubkey, background = true) }.getOrNull() ?: return
+        runCatching { unpackSettings(json, prefs) }.onFailure { return }
+        prefs.edit().putLong("settings_at", e.createdAt).apply()
+        changes.tryEmit(Unit)
+    }
 
     /** Open Graph data for a link, cached on disk so that each site is asked once. */
     suspend fun linkInfo(url: String): LinkInfo? = withContext(Dispatchers.IO) {
@@ -1934,7 +1990,10 @@ class Core(
     fun trustFilterEnabled() = prefs.getBoolean("trust_filter", true)
 
     /** Turns the trusted network filter on or off. */
-    fun setTrustFilter(on: Boolean) = prefs.edit().putBoolean("trust_filter", on).apply()
+    fun setTrustFilter(on: Boolean) {
+        prefs.edit().putBoolean("trust_filter", on).apply()
+        settingsChanged()
+    }
 
     /** With no follows yet there is no network to go by, so nothing is hidden. */
     fun trustFilterActive() = trustFilterEnabled() && trustedSet.value.size > follows.value.size
@@ -2192,13 +2251,17 @@ class Core(
         publish(Draft(author(), nowSeconds(), Kind.MEDIA_SERVERS, servers.map { listOf("server", it) }, ""), extraRelays = lookupRelays().toSet())
     }
 
-    /** Where to find people's profiles and relay lists. Kept on this phone, as no list covers it. */
+    /**
+     * Where to find people's profiles and relay lists. No standard list covers it, so it travels
+     * with Zino's own settings (NIP-78).
+     */
     fun lookupRelays(): List<String> =
         prefs.getString("lookup_relays", null)?.split('\n')?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() } ?: DEFAULT_LOOKUP_RELAYS
 
     /** Saves which relays to use for looking up profiles and relay lists. */
     fun saveLookupRelays(relays: List<String>) {
         prefs.edit().putString("lookup_relays", relays.joinToString("\n")).apply()
+        settingsChanged()
     }
 
     /** A search relay list event (kind 10007). */
@@ -2388,6 +2451,8 @@ class Core(
 
         /** How long a failed event is reused for retries; after that a retry is a new post. */
         private const val RETRY_SAME_EVENT_S = 60 * 60L
+        /** How long after the last settings change they're saved to relays. */
+        private const val SETTINGS_DELAY_MS = 5_000L
 
         /** Relays a request to vanish is sent to, at most. */
         private const val MAX_VANISH_RELAYS = 100

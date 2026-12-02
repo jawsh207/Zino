@@ -81,6 +81,8 @@ The cache is pruned at start past the newest 20,000 events: ordinary events from
 
 Deletions (NIP-09) remove the events they point at, but only when the author matches. A deletion that arrives first also stops the deleted event from being stored later.
 
+**Settings on every device (NIP-78).** Link previews, video embeds, the trusted network filter, the starting zap amount and the lookup relays follow the account to other devices. `data/SyncedSettings.kt` packs them, and Core saves them in a kind 30078 event (`d` tag `zino/settings`), encrypted to yourself, five seconds after the last change. On start the newest one is fetched with your other lists and taken up if it's newer than what the phone has. Settings about the phone itself, like how often to check for notifications, stay on it. Read-only accounts keep everything on the phone.
+
 Secrets, like your private key and wallet link, are not in the database. `data/Secure.kt` encrypts them with a key kept in Android's hardware Keystore.
 
 ## Feeds
