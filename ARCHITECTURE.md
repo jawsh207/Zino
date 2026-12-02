@@ -147,7 +147,7 @@ These use NIP-17, and the code is in `data/Core.kt` (`deliver`, `sendMessage`, `
 
 **Files** are encrypted before they're uploaded, and decrypted only in memory when shown.
 
-**Chat names.** A message can carry a `subject`, which names the chat; the newest one counts (`Store.setRoomSubject`). NIP-17 has no event for renaming alone, so renaming a chat in `ui/Messages.kt` waits and goes out with your next message. Messages opened before names were kept don't bring theirs back, so an older chat is named only by a new message.
+**Chat names.** A message can carry a `subject`, which names the chat; the newest one counts (`Store.setRoomSubject`). NIP-17 has no event for renaming alone, so renaming a chat in `ui/Messages.kt` waits and goes out with your next message. Messages opened before names were kept are opened once more after the update to find their names (as was done once before for replies and reactions), except with a remote signer, where each would be a round trip to it.
 
 ## Signing
 

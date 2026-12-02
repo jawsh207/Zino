@@ -278,14 +278,17 @@ class Core(
         // Tells the relays when the phone loses its network or swaps Wi-Fi for mobile data, so they
         // reconnect at once instead of each waiting out a timeout on a dead connection.
         runCatching { context.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(networkCallback) }
-        // Chats once dropped reactions and what a message replied to. Opening the old messages once more
-        // recovers both. Not with a remote signer: every message would be another round trip to it.
-        if (!prefs.getBoolean("dm_reread_v5", false)) {
+        // Chats once dropped reactions and what a message replied to, and later their names (NIP-17
+        // subjects). Opening the old messages once more recovers them; each loss is a new key, so
+        // each is read again once. Not with a remote signer: every message would be another round
+        // trip to it.
+        for (key in listOf("dm_reread_v5", "dm_reread_v8")) {
+            if (prefs.getBoolean(key, false)) continue
             if (prefs.getString("bunker_remote", null) == null) {
                 store.forgetOpenedWraps()
                 prefs.edit().putLong("dm_since", 0L).apply()
             }
-            prefs.edit().putBoolean("dm_reread_v5", true).apply()
+            prefs.edit().putBoolean(key, true).apply()
         }
         scope.launch { ingestLoop() }
         scope.launch {
