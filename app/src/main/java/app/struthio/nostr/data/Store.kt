@@ -18,6 +18,7 @@ import app.struthio.nostr.core.FileMessage
 import app.struthio.nostr.core.Hex
 import app.struthio.nostr.core.Kind
 import app.struthio.nostr.core.Zap
+import app.struthio.nostr.core.addressOf
 import app.struthio.nostr.core.customGlyph
 import app.struthio.nostr.core.emojiMap
 import app.struthio.nostr.core.summarizeInvoices
@@ -245,16 +246,26 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         if (e.kind == Kind.ZAP_RECEIPT) parseZapReceipt(e)?.let { insertZap(db, it) }
         if (e.kind == Kind.DELETION) {
             e.tags.values("e").distinct().forEach { addRef("del", it) }
+            // Addressable events (lists, articles) are deleted by address, up to the deletion's time.
+            e.tags.values("a").distinct().forEach { addRef("dela", it) }
             applyDeletion(db, e)
         }
         return true
     }
 
     /** True if the event's own author has already asked for it to be deleted (NIP-09). */
-    private fun isDeleted(db: SQLiteDatabase, e: Event): Boolean = db.rawQuery(
-        "SELECT 1 FROM refs r JOIN events d ON d.id=r.id WHERE r.name='del' AND r.value=? AND d.pubkey=? AND d.kind=5 LIMIT 1",
-        arrayOf(e.id, e.pubkey),
-    ).use { it.moveToFirst() }
+    private fun isDeleted(db: SQLiteDatabase, e: Event): Boolean {
+        val byId = db.rawQuery(
+            "SELECT 1 FROM refs r JOIN events d ON d.id=r.id WHERE r.name='del' AND r.value=? AND d.pubkey=? AND d.kind=5 LIMIT 1",
+            arrayOf(e.id, e.pubkey),
+        ).use { it.moveToFirst() }
+        if (byId || !Kind.isAddressable(e.kind)) return byId
+        // By address, only versions from before the deletion are gone; a later one is a new start.
+        return db.rawQuery(
+            "SELECT 1 FROM refs r JOIN events d ON d.id=r.id WHERE r.name='dela' AND r.value=? AND d.pubkey=? AND d.kind=5 AND d.created_at >= ? LIMIT 1",
+            arrayOf(addressOf(e), e.pubkey, e.createdAt.toString()),
+        ).use { it.moveToFirst() }
+    }
 
     /** Stores a checked zap receipt. */
     private fun insertZap(db: SQLiteDatabase, zap: Zap) {
@@ -272,9 +283,16 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
     }
 
     /**
-     * Removes the events a deletion request (NIP-09) points at, but only those by the same author.
+     * Removes the events a deletion request (NIP-09) points at, by id or by address, but only those
+     * by the same author.
      */
     private fun applyDeletion(db: SQLiteDatabase, deletion: Event) {
+        for (address in deletion.tags.values("a")) {
+            val parts = address.split(':', limit = 3)
+            if (parts.size != 3 || parts[1] != deletion.pubkey) continue
+            db.delete("refs", "id IN (SELECT id FROM events WHERE kind=? AND pubkey=? AND d=? AND created_at <= ?)", arrayOf(parts[0], parts[1], parts[2], deletion.createdAt.toString()))
+            db.delete("events", "kind=? AND pubkey=? AND d=? AND created_at <= ?", arrayOf(parts[0], parts[1], parts[2], deletion.createdAt.toString()))
+        }
         for (id in deletion.tags.values("e")) {
             db.rawQuery("SELECT rowid, pubkey, content, kind FROM events WHERE id=?", arrayOf(id)).use {
                 if (it.moveToFirst() && it.getString(1) == deletion.pubkey) {

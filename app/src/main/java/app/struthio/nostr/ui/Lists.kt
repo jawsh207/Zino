@@ -1,6 +1,7 @@
 /*
  * Your lists (NIP-51) as feeds: the screen listing your follow sets, interest sets and followed
- * hashtags, the feed for one of them, and the sheet for putting someone in a follow set. Lists made
+ * hashtags, where a set can also be deleted (NIP-09), the feed for one of them, and the sheet for
+ * putting someone in a follow set. Lists made
  * in other apps show here too.
  */
 package app.struthio.nostr.ui
@@ -16,6 +17,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -56,6 +61,8 @@ fun ListsScreen() {
     val core = LocalCore.current
     val nav = LocalNav.current
     val lists by core.lists.collectAsState()
+    val scope = rememberCoroutineScope()
+    var deleting by remember { mutableStateOf<UserList?>(null) }
     Column(Modifier.fillMaxSize()) {
         BackBar(str(R.string.lists))
         if (lists.isEmpty()) {
@@ -81,9 +88,27 @@ fun ListsScreen() {
                         )
                     },
                     leadingContent = { Icon(if (list.people.isNotEmpty()) Icons.Rounded.Group else Icons.Rounded.Tag, null) },
+                    // The followed hashtags are one list that always exists; sets can go.
+                    trailingContent = if (list.kind == Kind.INTERESTS) null else {
+                        { IconButton({ deleting = list }) { Icon(Icons.Rounded.Delete, str(R.string.delete_list)) } }
+                    },
                 )
             }
         }
+    }
+    deleting?.let { list ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text(str(R.string.delete_x, list.title)) },
+            text = { Text(str(R.string.relays_are_asked_to_remove_it)) },
+            confirmButton = {
+                TextButton({
+                    deleting = null
+                    scope.act(nav) { core.deleteList(list) }
+                }) { Text(str(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton({ deleting = null }) { Text(str(R.string.cancel)) } },
+        )
     }
 }
 
