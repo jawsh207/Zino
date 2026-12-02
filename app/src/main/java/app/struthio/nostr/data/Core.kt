@@ -365,6 +365,7 @@ class Core(
             Kind.DRAFT -> if (e.pubkey == me && e.tags.value("d") == NOTE_DRAFT_D) scope.launch { applyRelayDraft(e) }
             Kind.PRIVATE_RELAYS -> if (e.pubkey == me) scope.launch { applyPrivateRelays(e) }
             Kind.FOLLOW_SET, Kind.INTEREST_SET, Kind.INTERESTS -> if (e.pubkey == me) scope.launch { refreshLists() }
+            Kind.DELETION -> if (e.pubkey == me && e.tags.values("a").isNotEmpty()) scope.launch { refreshLists() }
         }
     }
 
@@ -2065,6 +2066,14 @@ class Core(
         val current = d?.let { store.address(Kind.FOLLOW_SET, mine, it) ?: throw UserError(str(R.string.could_not_reach_your_relays_try)) }
         val base = current?.tags ?: listOf(listOf("d", Hex.encode(randomBytes(8))), listOf("title", title.trim()))
         publish(Draft(mine, nowSeconds(), Kind.FOLLOW_SET, withEntry(base, "p", pubkey, add), current?.content.orEmpty()))
+        refreshLists()
+    }
+
+    /** Deletes one of your sets (NIP-09, by its address), here and on your relays. */
+    suspend fun deleteList(list: UserList) {
+        val mine = author()
+        publish(Draft(mine, nowSeconds(), Kind.DELETION, listOf(listOf("a", "${list.kind}:$mine:${list.d}"), listOf("k", list.kind.toString())), ""))
+        delay(150)
         refreshLists()
     }
 

@@ -80,7 +80,7 @@ Each account on the phone has its own database, settings and secrets files (`dat
 
 The cache is pruned at start past the newest 20,000 events: ordinary events from people you don't follow go first, and posts by people you follow go after 90 days. Your own events, bookmarks, deletions, profiles and lists always stay.
 
-Deletions (NIP-09) remove the events they point at, but only when the author matches. A deletion that arrives first also stops the deleted event from being stored later.
+Deletions (NIP-09) remove the events they point at, by id or, for addressable events like lists, by address (every version up to the deletion's time), but only when the author matches. A deletion that arrives first also stops the deleted event from being stored later.
 
 **Settings on every device (NIP-78).** Link previews, video embeds, the trusted network filter, the starting zap amount and the lookup relays follow the account to other devices. `data/SyncedSettings.kt` packs them, and Core saves them in a kind 30078 event (`d` tag `zino/settings`), encrypted to yourself, five seconds after the last change. On start the newest one is fetched with your other lists and taken up if it's newer than what the phone has. Settings about the phone itself, like how often to check for notifications, stay on it. Read-only accounts keep everything on the phone.
 
@@ -101,7 +101,7 @@ A feed says "Nothing here yet" only after its relays have answered (or 10 second
 
 New posts that arrive while you're scrolled down wait behind the "new posts" pill in `ui/Home.kt`.
 
-**Lists (NIP-51).** Your follow sets (kind 30000), interest sets (kind 30015) and followed hashtags (kind 10015) are fetched with your other lists and kept in `Core.lists`, private entries included when they can be opened without a prompt (`core/Lists.kt` reads them). Each opens as a feed from the Lists button beside search: a follow set uses the outbox model like Following, and hashtags are asked from your read relays and the defaults. Someone can be added to a follow set, or a new one started, from their profile's menu, and a hashtag followed from its page. Zino changes only public entries.
+**Lists (NIP-51).** Your follow sets (kind 30000), interest sets (kind 30015) and followed hashtags (kind 10015) are fetched with your other lists and kept in `Core.lists`, private entries included when they can be opened without a prompt (`core/Lists.kt` reads them). Each opens as a feed from the Lists button beside search: a follow set uses the outbox model like Following, and hashtags are asked from your read relays and the defaults. Someone can be added to a follow set, or a new one started, from their profile's menu, and a hashtag followed from its page. A set can be deleted from the Lists screen. Zino changes only public entries.
 
 Trending counts reactions and boosts from the last day. With the trusted network setting on, Global and Trending only show people you follow and the people they follow. That network is worked out once a day from the follow lists of the people you follow. Those lists are heavy, so they're asked from the lookup relays first, and from general relays only for the lists the lookup relays didn't have.
 

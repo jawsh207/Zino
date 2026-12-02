@@ -132,6 +132,22 @@ class StoreTest {
     }
 
     @Test
+    fun deletingByAddressRemovesOlderVersionsOnly() {
+        val set = event(alice, Kind.FOLLOW_SET, 100, tags = listOf(listOf("d", "friends"), listOf("p", bob.pubkey)))
+        insert(set)
+        val address = "${Kind.FOLLOW_SET}:${alice.pubkey}:friends"
+        // Someone else can't delete it.
+        insert(event(bob, Kind.DELETION, 150, tags = listOf(listOf("a", address))))
+        assertNotNull(store.address(Kind.FOLLOW_SET, alice.pubkey, "friends"))
+        insert(event(alice, Kind.DELETION, 200, tags = listOf(listOf("a", address))))
+        assertNull(store.address(Kind.FOLLOW_SET, alice.pubkey, "friends"))
+        // The old version arriving again stays gone; a newer one is a fresh start.
+        assertTrue(insert(set).isEmpty())
+        insert(event(alice, Kind.FOLLOW_SET, 300, tags = listOf(listOf("d", "friends"))))
+        assertNotNull(store.address(Kind.FOLLOW_SET, alice.pubkey, "friends"))
+    }
+
+    @Test
     fun theNewestChatNameCounts() {
         val room = roomKey(setOf(alice.pubkey, bob.pubkey))
         store.addDm(Dm("a".repeat(64), room, bob.pubkey, 100, "hi", null))
