@@ -72,6 +72,7 @@ Each account on the phone has its own database, settings and secrets files (`dat
 - `refs`: an index of tag values, for finding replies, reactions, zaps and votes
 - `zaps`: checked zap receipts
 - `dms`, `dm_reactions`: decrypted private messages and their reactions
+- `room_subjects`: the newest name of each conversation
 - `wraps`: which gift wraps were already opened, and when they were made
 - `outbox`: signed events waiting for a connection
 - `reads`: what you've already seen, for unread markers
@@ -102,7 +103,7 @@ Trending counts reactions and boosts from the last day. With the trusted network
 The rules for reading a post are in `core/`:
 
 - `Protocols.kt` finds links, hashtags, mentions, pictures, videos, invoices, polls and threads in a post.
-- `Posts.kt` reads picture posts, video posts and articles.
+- `Posts.kt` reads picture posts, video posts, articles and note subjects (NIP-14). A reply to a note with a subject keeps it, with "Re: " in front.
 - `Markdown.kt` reads article text.
 
 Pictures in a post show as a grid (`ImageGrid` in `ui/Note.kt`): one on its own, two side by side, three as one large and two small, four or more two by two, with a "+N" tile in feeds. Links with no file ending and a long hash-like name, as Blossom servers give, are checked once for their type when link previews are on, and shown as pictures if they are.
@@ -134,6 +135,8 @@ These use NIP-17, and the code is in `data/Core.kt` (`deliver`, `sendMessage`, `
 **Catching up.** On start, Zino compares the wraps it has from the last few days with each messaging relay (NIP-77), fetches only the missing ones by id, then listens for new ones. Notifications catch up the same way over two weeks, through the same helper (`Core.compareAndFetch`). Relays without NIP-77 are asked the old way, from a few days before the last message, which downloads some messages again.
 
 **Files** are encrypted before they're uploaded, and decrypted only in memory when shown.
+
+**Chat names.** A message can carry a `subject`, which names the chat; the newest one counts (`Store.setRoomSubject`). NIP-17 has no event for renaming alone, so renaming a chat in `ui/Messages.kt` waits and goes out with your next message. Messages opened before names were kept don't bring theirs back, so an older chat is named only by a new message.
 
 ## Signing
 

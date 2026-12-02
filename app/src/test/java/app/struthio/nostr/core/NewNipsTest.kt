@@ -221,4 +221,20 @@ class NewNipsTest {
             assertTrue("kind $it", it in Kind.POSTS)
         }
     }
+
+    // NIP-14
+
+    @Test
+    fun repliesKeepTheSubject() {
+        val note = event(Kind.NOTE, listOf(listOf("subject", " Lunch plans ")), "Where?")
+        assertEquals("Lunch plans", subjectOf(note.tags))
+        val (_, tags) = replyTags(note, "wss://r")
+        assertEquals(listOf("subject", "Re: Lunch plans"), tags.first { it[0] == "subject" })
+        // A reply to a reply doesn't stack "Re:".
+        val reply = event(Kind.NOTE, tags, "Here")
+        val (_, again) = replyTags(reply, "wss://r")
+        assertEquals("Re: Lunch plans", again.first { it[0] == "subject" }[1])
+        assertNull(subjectOf(event(Kind.NOTE, listOf(listOf("subject", "  ")))))
+        assertTrue(replyTags(event(Kind.NOTE, emptyList()), "wss://r").second.none { it[0] == "subject" })
+    }
 }

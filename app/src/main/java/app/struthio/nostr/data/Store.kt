@@ -65,8 +65,8 @@ data class Dm(
 /** A reaction sent inside a private chat (NIP-17 with NIP-25), to one message. */
 data class DmReaction(val id: String, val target: String, val sender: String, val content: String, val createdAt: Long)
 
-/** A private conversation: who is in it and its latest message. */
-data class Room(val key: String, val members: List<String>, val last: Dm)
+/** A private conversation: who is in it, its latest message, and its name if one was given (NIP-17 `subject`). */
+data class Room(val key: String, val members: List<String>, val last: Dm, val subject: String? = null)
 
 /** Something that happened to you: a reply, mention, reaction, boost or zap, and who did it. */
 data class Alert(val event: Event, val actor: String, val msats: Long, val comment: String) {
@@ -97,15 +97,17 @@ data class Alert(val event: Event, val actor: String, val msats: Long, val comme
 private const val CREATE_READS = "CREATE TABLE reads(key TEXT PRIMARY KEY, at INTEGER NOT NULL)"
 private const val CREATE_OUTBOX =
     "CREATE TABLE outbox(id TEXT PRIMARY KEY, json TEXT NOT NULL, relays TEXT NOT NULL, added_at INTEGER NOT NULL)"
+private const val CREATE_ROOM_SUBJECTS =
+    "CREATE TABLE room_subjects(room TEXT PRIMARY KEY, subject TEXT NOT NULL, at INTEGER NOT NULL)"
 private const val CREATE_DM_REACTIONS =
     "CREATE TABLE dm_reactions(id TEXT PRIMARY KEY, room TEXT NOT NULL, target TEXT NOT NULL, sender TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL)"
 
 /**
  * The database itself, one file per account. Version 5 added replies and reactions in private
- * messages, version 6 the outbox of events waiting to be sent, and version 7 the time of each
- * opened gift wrap, for comparing lists with relays (NIP-77).
+ * messages, version 6 the outbox of events waiting to be sent, version 7 the time of each opened
+ * gift wrap, for comparing lists with relays (NIP-77), and version 8 the names of conversations.
  */
-class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(context, name, null, 7) {
+class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(context, name, null, 8) {
 
     /** Lets reading and writing happen at the same time. */
     override fun onConfigure(db: SQLiteDatabase) {
@@ -147,6 +149,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         db.execSQL("CREATE TABLE trusted(pubkey TEXT PRIMARY KEY)")
         db.execSQL(CREATE_READS)
         db.execSQL(CREATE_OUTBOX)
+        db.execSQL(CREATE_ROOM_SUBJECTS)
     }
 
     /** Brings an older database up to date, one version at a time. */
@@ -162,6 +165,8 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         if (oldVersion < 6) db.execSQL(CREATE_OUTBOX)
         // Wraps opened before this have no time, so the first comparison with a relay fetches them once more.
         if (oldVersion < 7) db.execSQL("ALTER TABLE wraps ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
+        // Messages opened before this kept no subject, so older chats get a name only from new messages.
+        if (oldVersion < 8) db.execSQL(CREATE_ROOM_SUBJECTS)
     }
 
     /** Stores a batch and returns what is new. */
@@ -658,18 +663,37 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
     fun rooms(me: String): List<Room> {
         val out = ArrayList<Room>()
         readableDatabase.rawQuery(
-            """SELECT d.id, d.room, d.sender, d.created_at, d.content, d.file, d.reply_to FROM dms d
+            """SELECT d.id, d.room, d.sender, d.created_at, d.content, d.file, d.reply_to, s.subject FROM dms d
                JOIN (SELECT room, MAX(created_at) AS t FROM dms GROUP BY room) m
-               ON m.room=d.room AND m.t=d.created_at GROUP BY d.room ORDER BY d.created_at DESC""",
+               ON m.room=d.room AND m.t=d.created_at LEFT JOIN room_subjects s ON s.room=d.room
+               GROUP BY d.room ORDER BY d.created_at DESC""",
             null,
         ).use {
             while (it.moveToNext()) {
                 val dm = it.dm()
-                out += Room(dm.room, dm.room.split(',').filter { p -> p != me }, dm)
+                out += Room(dm.room, dm.room.split(',').filter { p -> p != me }, dm, it.getString(7))
             }
         }
         return out
     }
+
+    /**
+     * Names a conversation (NIP-17 `subject`), unless a newer name is already kept: messages arrive
+     * in any order, and the newest subject is the one that counts.
+     */
+    fun setRoomSubject(room: String, subject: String, at: Long) {
+        writableDatabase.execSQL(
+            """INSERT INTO room_subjects(room, subject, at) VALUES(?, ?, ?)
+               ON CONFLICT(room) DO UPDATE SET subject=excluded.subject, at=excluded.at WHERE excluded.at >= room_subjects.at""",
+            arrayOf(room, subject, at),
+        )
+    }
+
+    /** A conversation's name, if it has one. */
+    fun roomSubject(room: String): String? =
+        readableDatabase.rawQuery("SELECT subject FROM room_subjects WHERE room=?", arrayOf(room)).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
 
     /** The latest messages in a conversation, oldest first. */
     fun messages(room: String, limit: Int): List<Dm> {
@@ -805,7 +829,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
     fun clearAll() {
         writableDatabase.execSQL("DELETE FROM reads")
         val db = writableDatabase
-        for (table in listOf("refs", "zaps", "providers", "dms", "dm_reactions", "wraps", "follows", "trusted", "outbox", "events")) db.delete(table, null, null)
+        for (table in listOf("refs", "zaps", "providers", "dms", "dm_reactions", "room_subjects", "wraps", "follows", "trusted", "outbox", "events")) db.delete(table, null, null)
         db.execSQL("INSERT INTO notes_fts(notes_fts) VALUES('rebuild')")
     }
 

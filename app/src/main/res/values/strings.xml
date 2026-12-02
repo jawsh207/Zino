@@ -491,4 +491,7 @@
     <string name="widget_preview_post_1">Morning walk by the harbour. The fog is finally lifting.</string>
     <string name="widget_preview_post_2">Anyone running a relay on a small home server? Looking for tips.</string>
     <string name="widget_preview_post_3">Notes from tonight\'s meetup are up. Thanks to everyone who came!</string>
+    <string name="rename_chat">Rename chat</string>
+    <string name="chat_name">Chat name</string>
+    <string name="new_name_x_goes_with_your_next_message">New name “%1$s” goes out with your next message</string>
 </resources>

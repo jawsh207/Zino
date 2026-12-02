@@ -1,7 +1,7 @@
 /*
- * How a post looks everywhere: its header, its text with working links, mentions and custom emoji,
- * its pictures, videos, polls, invoices and quoted posts, a content warning when there is one, and
- * the buttons to reply, boost, react and zap.
+ * How a post looks everywhere: its header, its subject (NIP-14), its text with working links,
+ * mentions and custom emoji, its pictures, videos, polls, invoices and quoted posts, a content
+ * warning when there is one, and the buttons to reply, boost, react and zap.
  */
 package app.struthio.nostr.ui
 
@@ -95,6 +95,7 @@ import app.struthio.nostr.core.noteVideos
 import app.struthio.nostr.core.videoThumbnails
 import app.struthio.nostr.core.pictures
 import app.struthio.nostr.core.titleOf
+import app.struthio.nostr.core.subjectOf
 import app.struthio.nostr.core.videoPost
 import app.struthio.nostr.core.parseContent
 import app.struthio.nostr.core.parsePoll
@@ -295,8 +296,10 @@ private fun NoteContent(event: Event, detail: Boolean, inQuote: Boolean) {
     val probedUrls = remember(probed) { probed.map { it.url }.toSet() }
     val text = linkedText(if (probedUrls.isEmpty()) body.parts else body.parts.filterNot { it is Part.Link && it.url in probedUrls }, body.emoji)
     val titled = event.kind == Kind.PICTURE || event.kind in Kind.VIDEOS
+    // A note's NIP-14 subject shows the same way as a picture or video post's title.
+    val heading = if (titled) titleOf(event) else if (event.kind == Kind.NOTE) subjectOf(event.tags) else null
     // Some posts repeat their title as the start of their text; once is enough.
-    if (titled) titleOf(event)?.takeUnless { event.content.trimStart().startsWith(it) }?.let {
+    heading?.takeUnless { event.content.trimStart().startsWith(it) }?.let {
         Text(
             it,
             modifier = Modifier.padding(top = if (inQuote) 4.dp else 12.dp),

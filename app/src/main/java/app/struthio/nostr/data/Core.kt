@@ -65,6 +65,7 @@ import app.struthio.nostr.core.pollTags
 import app.struthio.nostr.core.reactionGlyph
 import app.struthio.nostr.core.customGlyph
 import app.struthio.nostr.core.replyTags
+import app.struthio.nostr.core.subjectOf
 import app.struthio.nostr.core.reportTags
 import app.struthio.nostr.core.roomOf
 import app.struthio.nostr.core.secureRandom
@@ -1525,6 +1526,7 @@ class Core(
                 }
                 val replyTo = rumor.tags.firstOrNull { it.size >= 2 && it[0] == "e" && Hex.isKey(it[1]) }?.get(1)
                 store.addDm(Dm(rumor.id, roomKey(roomOf(rumor)), rumor.pubkey, rumor.createdAt, text, file, replyTo))
+                subjectOf(rumor.tags)?.let { store.setRoomSubject(roomKey(roomOf(rumor)), it, rumor.createdAt) }
                 changes.tryEmit(Unit)
             } else if (rumor.pubkey !in muted.value && rumor.kind == Kind.REACTION) {
                 // NIP-17 carries NIP-25 reactions too: the last `e` tag is the message reacted to.
@@ -1624,15 +1626,19 @@ class Core(
 
     /**
      * A chat message, optionally answering an earlier one. Posts linked in it get `q` tags so other
-     * apps can show them as cards; the room itself is never changed by what's mentioned.
+     * apps can show them as cards; the room itself is never changed by what's mentioned. A
+     * [subject] renames the chat for everyone in it (NIP-17); it rides on a message because NIP-17
+     * has no event for renaming alone.
      */
-    suspend fun sendMessage(room: Set<String>, text: String, replyTo: Dm? = null) {
+    suspend fun sendMessage(room: Set<String>, text: String, replyTo: Dm? = null, subject: String? = null) {
         val (content, mentioned) = prepareContent(text)
         val tags = ArrayList<List<String>>()
         replyTo?.let { tags += listOf("e", it.id) }
         tags += mentioned.filter { it.firstOrNull() == "q" }
+        subject?.trim()?.takeIf { it.isNotEmpty() }?.let { tags += listOf("subject", it) }
         val rumor = deliver(room, Kind.DM, tags, content)
         store.addDm(Dm(rumor.id, roomKey(room), rumor.pubkey, rumor.createdAt, content, null, replyTo?.id))
+        subjectOf(rumor.tags)?.let { store.setRoomSubject(roomKey(room), it, rumor.createdAt) }
         changes.tryEmit(Unit)
     }
 
