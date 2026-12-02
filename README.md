@@ -69,7 +69,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | 71 | Video posts, normal and short |
 | 77 | Negentropy: catching up on messages and notifications by comparing lists with relays |
 | 78 | Settings that follow your account to other devices, encrypted to yourself |
-| 84 | Highlights in feeds, with the post, article or page they came from, and highlighting passages yourself, including from a browser through Android's share menu |
+| 84 | Highlights in feeds and notifications when your posts are highlighted, with the post, article or page they came from, and highlighting passages yourself, including from a browser through Android's share menu |
 | 88 | Polls |
 | 89 | Opening kinds Zino doesn't show in another app, the ones people you follow recommend first |
 | 92 | Media attachments, with blurred previews while pictures load |

@@ -107,7 +107,7 @@ object Kind {
     val POSTS = listOf(NOTE, POLL, PICTURE, VIDEO, SHORT_VIDEO, EDITABLE_VIDEO, EDITABLE_SHORT_VIDEO, ARTICLE, HIGHLIGHT, VOICE)
 
     /** Kinds Zino draws itself; anything else gets an "Open in another app" button (NIP-89). */
-    val DRAWN: Set<Int> get() = (POSTS + COMMENTS + listOf(REPOST, GENERIC_REPOST)).toSet()
+    val DRAWN: Set<Int> = (POSTS + COMMENTS + listOf(REPOST, GENERIC_REPOST)).toSet()
 
     /** Kinds where only the newest event per author counts, like profiles and follow lists. */
     fun isReplaceable(kind: Int) = kind == METADATA || kind == FOLLOWS || kind in 10000..19999
@@ -339,8 +339,8 @@ interface Signer {
 
     /** [background] means no prompt may be shown; a signer that needs one throws instead. */
     suspend fun sign(draft: Draft, background: Boolean = false): Event
-    /** Encrypts text to [peer] with NIP-44. */
-    suspend fun nip44Encrypt(plaintext: String, peer: String): String
+    /** Encrypts text to [peer] with NIP-44. [background] means no prompt may be shown, as for [sign]. */
+    suspend fun nip44Encrypt(plaintext: String, peer: String, background: Boolean = false): String
 
     /** [background] means no prompt may be shown; a signer that needs one throws instead. */
     suspend fun nip44Decrypt(payload: String, peer: String, background: Boolean = true): String
@@ -369,7 +369,7 @@ class LocalSigner(private val secret: ByteArray) : Signer {
     /** Signs with the key on the phone. */
     override suspend fun sign(draft: Draft, background: Boolean) = signNow(draft)
     /** Encrypts to [peer] with the key on the phone. */
-    override suspend fun nip44Encrypt(plaintext: String, peer: String) = Nip44.encrypt(plaintext, conversation(peer))
+    override suspend fun nip44Encrypt(plaintext: String, peer: String, background: Boolean) = Nip44.encrypt(plaintext, conversation(peer))
     /** Decrypts from [peer] with the key on the phone. */
     override suspend fun nip44Decrypt(payload: String, peer: String, background: Boolean) = Nip44.decrypt(payload, conversation(peer))
 }
@@ -381,7 +381,7 @@ class ReadOnlySigner(override val pubkey: String) : Signer {
     /** Read-only: can't sign. */
     override suspend fun sign(draft: Draft, background: Boolean): Event = refuse()
     /** Read-only: can't encrypt. */
-    override suspend fun nip44Encrypt(plaintext: String, peer: String): String = refuse()
+    override suspend fun nip44Encrypt(plaintext: String, peer: String, background: Boolean): String = refuse()
     /** Read-only: can't decrypt. */
     override suspend fun nip44Decrypt(payload: String, peer: String, background: Boolean): String = refuse()
 }

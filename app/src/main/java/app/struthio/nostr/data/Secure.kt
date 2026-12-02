@@ -149,10 +149,10 @@ class ExternalSigner(
         event
     }
 
-    /** Encrypts through the signer app. */
-    override suspend fun nip44Encrypt(plaintext: String, peer: String): String = withContext(Dispatchers.IO) {
+    /** Encrypts through the signer app: quietly if allowed, otherwise by asking, unless in the background. */
+    override suspend fun nip44Encrypt(plaintext: String, peer: String, background: Boolean): String = withContext(Dispatchers.IO) {
         resolve("NIP44_ENCRYPT", plaintext, peer)?.first
-            ?: ask("nip44_encrypt", plaintext, peer).result
+            ?: (if (background) error("allow encryption in the signer app") else ask("nip44_encrypt", plaintext, peer).result)
             ?: error("no ciphertext")
     }
 

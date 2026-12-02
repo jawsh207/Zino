@@ -240,6 +240,12 @@ class Core(
     /** Your lists of people and hashtags (NIP-51), as feeds: the interests list first, then sets by title. */
     val lists = MutableStateFlow<List<UserList>>(emptyList())
 
+    /** The private entries of lists already opened, by event id, so each is decrypted once. */
+    private val openedLists = java.util.concurrent.ConcurrentHashMap<String, Tags>()
+
+    /** Each opened gift wrap's message time, for the background check to tell new messages from old ones read again. */
+    private val openedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     /** Your private relays (NIP-37), where drafts go; empty until the list is found and opened. */
     @Volatile private var privateRelays: List<String> = emptyList()
     private val statsFetched = HashMap<String, Long>()
@@ -955,6 +961,7 @@ class Core(
             }
             sessionLoaded.value = true
             if (waiting.value > 0) launch { sendWaiting() }
+            if (prefs.getBoolean("settings_unsent", false)) settingsChanged()
             refreshTrustedNetwork()
             // Our own zap provider, so that received zaps can be validated (NIP-57 Appendix F).
             store.latest(pubkey, Kind.METADATA)?.let(::parseProfile)?.let { profile ->
@@ -1590,6 +1597,7 @@ class Core(
                 }
             }
             AppLog.add("opened a message")
+            openedAt[wrap.id] = rumor.createdAt
             store.addWrap(wrap.id, wrap.createdAt)
             prefs.edit().putLong("dm_since", maxOf(prefs.getLong("dm_since", 0L), wrap.createdAt)).apply()
             return rumor.pubkey
@@ -2036,9 +2044,18 @@ class Core(
             runCatching {
                 val at = nowSeconds()
                 // Marked first, so our own event coming back from a relay isn't applied again.
-                prefs.edit().putLong("settings_at", at).apply()
-                val content = active.nip44Encrypt(packSettings(prefs), active.pubkey)
-                publish(Draft(active.pubkey, at, Kind.APP_DATA, listOf(listOf("d", SETTINGS_D)), content))
+                prefs.edit().putLong("settings_at", at).putBoolean("settings_unsent", true).apply()
+                // A save nobody asked for mustn't pop up a signer app: it waits until that's allowed quietly.
+                val quiet = active is ExternalSigner
+                val content = active.nip44Encrypt(packSettings(prefs), active.pubkey, background = quiet)
+                val event = active.sign(Draft(active.pubkey, at, Kind.APP_DATA, listOf(listOf("d", SETTINGS_D)), content), background = quiet)
+                val relays = writeRelays().take(MAX_PUBLISH_RELAYS).toSet()
+                // Sent directly rather than kept for later, so it never says "will go out later";
+                // an unsent save is tried again when the next session starts.
+                val result = pool.publishFirst(event, relays)
+                if (!result.ok) error(result.message)
+                prefs.edit().putBoolean("settings_unsent", false).apply()
+                ingest(event, relays.first())
             }.onFailure { AppLog.add("could not save settings: ${it.message}") }
         }
     }
@@ -2069,7 +2086,8 @@ class Core(
         val found = store.allOf(pubkey, listOf(Kind.FOLLOW_SET, Kind.INTEREST_SET, Kind.INTERESTS)).map { e ->
             // Only NIP-44 is read; the old NIP-04 form ("?iv=") is left alone.
             val private = if (active != null && e.content.isNotBlank() && "?iv=" !in e.content) {
-                runCatching { parseTags(org.json.JSONArray(active.nip44Decrypt(e.content, pubkey, background = true))) }.getOrNull().orEmpty()
+                openedLists[e.id] ?: runCatching { parseTags(org.json.JSONArray(active.nip44Decrypt(e.content, pubkey, background = true))) }
+                    .getOrNull()?.also { openedLists[e.id] = it }.orEmpty()
             } else {
                 emptyList()
             }
@@ -2147,9 +2165,11 @@ class Core(
         scope.launch {
             runCatching {
                 val at = nowSeconds()
-                val content = if (text.isBlank()) "" else active.nip44Encrypt(Draft(active.pubkey, at, Kind.NOTE, emptyList(), text).toJson(), active.pubkey)
+                // Saved without being asked to, so a signer app that would need to ask is skipped.
+                val quiet = active is ExternalSigner
+                val content = if (text.isBlank()) "" else active.nip44Encrypt(Draft(active.pubkey, at, Kind.NOTE, emptyList(), text).toJson(), active.pubkey, background = quiet)
                 val tags = listOf(listOf("d", NOTE_DRAFT_D), listOf("k", Kind.NOTE.toString()), listOf("expiration", (at + DRAFT_DAYS * 86400).toString()))
-                val event = active.sign(Draft(active.pubkey, at, Kind.DRAFT, tags, content))
+                val event = active.sign(Draft(active.pubkey, at, Kind.DRAFT, tags, content), background = quiet)
                 // Drafts belong on private relays when you have them; otherwise your own, which only see ciphertext.
                 val relays = privateRelays.ifEmpty { writeRelays() }.toSet()
                 val result = pool.publishFirst(event, relays)
@@ -2342,7 +2362,11 @@ class Core(
             }
             val seen = prefs.getStringSet("notified_wraps", emptySet()).orEmpty()
             val fresh = synchronized(wraps) { wraps.distinctBy { it.id } }.filter { it.id !in seen && !store.hasWrap(it.id) }
-            val messages = fresh.count { receiveWrap(it) != pubkey }
+            // A message read again after an update (to recover chat names, say) isn't new: only ones
+            // written since the last check count. One that can't be opened here still counts.
+            val messages = fresh.count { wrap ->
+                receiveWrap(wrap) != pubkey && (openedAt.remove(wrap.id)?.let { it > since } ?: true)
+            }
             if (fresh.isNotEmpty()) {
                 prefs.edit().putStringSet("notified_wraps", (seen + fresh.map { it.id }).toList().takeLast(300).toSet()).apply()
             }
@@ -2718,6 +2742,6 @@ class Core(
         val OWN_LISTS = listOf(Kind.METADATA, Kind.FOLLOWS, Kind.MUTES, Kind.BOOKMARKS, Kind.RELAYS, Kind.SEARCH_RELAYS, Kind.DM_RELAYS, Kind.MEDIA_SERVERS, Kind.PRIVATE_RELAYS, Kind.INTERESTS)
         val PUBLIC_LISTS = listOf(Kind.METADATA, Kind.FOLLOWS, Kind.RELAYS, Kind.DM_RELAYS, Kind.MEDIA_SERVERS)
         val STAT_KINDS = listOf(Kind.NOTE, Kind.REPOST, Kind.REACTION, Kind.COMMENT, Kind.VOICE_REPLY, Kind.ZAP_RECEIPT)
-        val ALERT_KINDS = listOf(Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY, Kind.REPOST, Kind.REACTION, Kind.ZAP_RECEIPT)
+        val ALERT_KINDS = listOf(Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY, Kind.REPOST, Kind.REACTION, Kind.ZAP_RECEIPT, Kind.HIGHLIGHT)
     }
 }

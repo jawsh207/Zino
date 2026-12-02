@@ -82,7 +82,7 @@ The cache is pruned at start past the newest 20,000 events: ordinary events from
 
 Deletions (NIP-09) remove the events they point at, by id or, for addressable events like lists, by address (every version up to the deletion's time), but only when the author matches. A deletion that arrives first also stops the deleted event from being stored later.
 
-**Settings on every device (NIP-78).** Link previews, video embeds, the trusted network filter, the starting zap amount and the lookup relays follow the account to other devices. `data/SyncedSettings.kt` packs them, and Core saves them in a kind 30078 event (`d` tag `zino/settings`), encrypted to yourself, five seconds after the last change. On start the newest one is fetched with your other lists and taken up if it's newer than what the phone has. Settings about the phone itself, like how often to check for notifications, stay on it. Read-only accounts keep everything on the phone.
+**Settings on every device (NIP-78).** Link previews, video embeds, the trusted network filter, the starting zap amount and the lookup relays follow the account to other devices. `data/SyncedSettings.kt` packs them, and Core saves them in a kind 30078 event (`d` tag `zino/settings`), encrypted to yourself, five seconds after the last change. On start the newest one is fetched with your other lists and taken up if it's newer than what the phone has. Settings about the phone itself, like how often to check for notifications, stay on it. Read-only accounts keep everything on the phone. The save is sent straight to your relays rather than kept for later; one that couldn't go is tried again when the next session starts. With a signer app, it's only sent if the app allows it without asking, so a save you didn't ask for never pops up a prompt (drafts work the same way).
 
 **Drafts on every device (NIP-37).** The unfinished new note is kept on the phone as it's typed. When the writing screen is left, Core sends it to your relays as a kind 31234 draft, encrypted to yourself and set to expire after 90 days, so another device picks it up on start if it's newer than its own. Once per visit rather than per keystroke, so a signer app that asks before signing asks only then. Posting sends an empty draft, which NIP-37 reads as deleted. Drafts go to your private relays (kind 10013) when you have them, otherwise to your own relays, which only see ciphertext.
 
@@ -175,11 +175,11 @@ Zap receipts only count after they're checked against the key of the lightning s
 Zino uses no push service. `data/Notifier.kt` asks Android's JobScheduler to run a short check every so often (15 minutes by default). There's one job for the whole app, set to the most frequent interval any signed-in account wants; each account skips runs that come sooner than its own setting, and an account with checks off is never checked. Each check runs `Core.backgroundCheck`:
 
 1. connect to relays,
-2. look for new replies, mentions, reactions, zaps and messages (and new posts for the Following widget, if one is placed),
+2. look for new replies, mentions, reactions, zaps, highlights of your posts and messages (and new posts for the Following widget, if one is placed),
 3. show notifications,
 4. disconnect.
 
-Message notifications never say who sent the message or what it says.
+Message notifications never say who sent the message or what it says. Only messages written since the last check count, so messages opened again after an update don't show up as new.
 
 **Every account.** `ZinoApp.checkAllAccounts` runs the check for the account in use and, side by side, for each other signed-in account through a short-lived `Core` of its own, closed afterwards. Each account has its own summary and message notifications, so one can't replace another's. With more than one account, each notification names its account, and tapping one switches to that account first (`Notifier.EXTRA_ACCOUNT`).
 

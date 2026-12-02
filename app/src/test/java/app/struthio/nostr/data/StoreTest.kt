@@ -148,6 +148,17 @@ class StoreTest {
     }
 
     @Test
+    fun highlightsOfYourPostsAreNotifications() {
+        val note = event(alice, Kind.NOTE, 100, "Something worth quoting")
+        insert(note)
+        val highlight = event(bob, Kind.HIGHLIGHT, 200, "worth quoting", listOf(listOf("e", note.id), listOf("p", alice.pubkey, "", "author")))
+        insert(highlight)
+        val alert = store.alerts(alice.pubkey, emptySet(), 10).single()
+        assertEquals(highlight.id, alert.event.id)
+        assertEquals(highlight.id, alert.target)
+    }
+
+    @Test
     fun theNewestChatNameCounts() {
         val room = roomKey(setOf(alice.pubkey, bob.pubkey))
         store.addDm(Dm("a".repeat(64), room, bob.pubkey, 100, "hi", null))

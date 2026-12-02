@@ -92,7 +92,8 @@ fun VoicePlayer(
         onDispose {
             val done = player
             player = null
-            worker.execute { runCatching { done?.release() } }
+            // Never played: nothing to release, and no thread to start just to say so.
+            if (done != null) worker.execute { runCatching { done.release() } }
             worker.shutdown()
         }
     }
@@ -248,8 +249,24 @@ fun VoiceRecorderSheet(onDismiss: () -> Unit, onSend: (Recording) -> Unit) {
     var allowed by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
+    // Once refused for good, Android stops showing the question, so the button opens Zino's settings instead.
+    var refused by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        allowed = it
+        refused = !it
+    }
     LaunchedEffect(Unit) { if (!allowed) ask.launch(Manifest.permission.RECORD_AUDIO) }
+    // Coming back from settings, the answer may have changed.
+    val owner = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        owner.addObserver(observer)
+        onDispose { owner.removeObserver(observer) }
+    }
     val file = remember { File(context.cacheDir, "voice.m4a") }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var started by remember { mutableStateOf(0L) }
@@ -310,7 +327,14 @@ fun VoiceRecorderSheet(onDismiss: () -> Unit, onSend: (Recording) -> Unit) {
             Text(str(R.string.voice_message), style = MaterialTheme.typography.titleMedium)
             if (!allowed) {
                 Text(str(R.string.zino_needs_the_microphone_to_record), style = MaterialTheme.typography.bodyMedium)
-                Button({ ask.launch(Manifest.permission.RECORD_AUDIO) }) { Text(str(R.string.allow_microphone)) }
+                Button({
+                    if (refused) {
+                        val settings = android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
+                        runCatching { context.startActivity(settings) }
+                    } else {
+                        ask.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }) { Text(if (refused) str(R.string.open_app_settings) else str(R.string.allow_microphone)) }
                 return@Column
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
