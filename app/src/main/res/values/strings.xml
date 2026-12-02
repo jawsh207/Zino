@@ -531,4 +531,9 @@
     <string name="looking_for_apps">Looking for apps…</string>
     <string name="no_web_apps_found_for_this">No web apps found for this kind.</string>
     <string name="no_app_can_open_this">No app on this phone can open this</string>
+    <string name="highlight">Highlight</string>
+    <string name="highlighted">Highlighted</string>
+    <string name="passage">Passage</string>
+    <string name="your_comment_optional">Your comment (optional)</string>
+    <string name="select_and_copy_a_passage">Select and copy a passage in the article first, and it\'s filled in here.</string>
 </resources>

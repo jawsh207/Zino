@@ -1,5 +1,6 @@
 /*
- * The menu on each post (copy link, delete, report), and the Bookmarks screen.
+ * The menu on each post (bookmark, copy link, highlight, delete, report), the sheet for
+ * highlighting a passage (NIP-84), and the Bookmarks screen.
  */
 package app.struthio.nostr.ui
 
@@ -39,6 +40,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.struthio.nostr.core.Event
 import app.struthio.nostr.core.Nip19
+import app.struthio.nostr.core.Kind
+import app.struthio.nostr.core.passageIn
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.platform.LocalClipboardManager
 import app.struthio.nostr.data.Feed
 import app.struthio.nostr.data.FeedSource
 
@@ -52,7 +60,61 @@ private val REPORT_TYPES = listOf(
     "other" to str(R.string.something_else),
 )
 
-/** The three-dot menu on a post: copy its link, delete your own (NIP-09), or report it (NIP-56). */
+/**
+ * Highlighting a passage (NIP-84). Text copied from the post is filled in when it comes from this
+ * post, since a passage is chosen by selecting and copying it; a short note starts with its whole
+ * text. Either can be trimmed before it's sent.
+ */
+@Composable
+private fun HighlightSheet(event: Event, onDismiss: () -> Unit) {
+    val core = LocalCore.current
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    var passage by remember {
+        val copied = clipboard.getText()?.text?.trim().orEmpty()
+        mutableStateOf(
+            when {
+                copied.isNotEmpty() && passageIn(copied, event.content) -> copied
+                event.kind == Kind.NOTE -> event.content.trim()
+                else -> ""
+            },
+        )
+    }
+    var comment by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(str(R.string.highlight), style = MaterialTheme.typography.titleMedium)
+            if (event.kind == Kind.ARTICLE) {
+                Text(str(R.string.select_and_copy_a_passage), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedTextField(passage, { passage = it }, label = { Text(str(R.string.passage)) }, maxLines = 8, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(comment, { comment = it }, label = { Text(str(R.string.your_comment_optional)) }, maxLines = 4, modifier = Modifier.fillMaxWidth())
+            Button(
+                {
+                    busy = true
+                    scope.act(nav) {
+                        try {
+                            core.highlight(event, passage, comment)
+                            nav.say(str(R.string.highlighted))
+                            onDismiss()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                enabled = passage.isNotBlank() && !busy,
+                modifier = Modifier.align(Alignment.End),
+            ) { Text(str(R.string.highlight)) }
+        }
+    }
+}
+
+/**
+ * The three-dot menu on a post: bookmark it, copy its link, highlight a passage (NIP-84), delete
+ * your own (NIP-09), or report it (NIP-56).
+ */
 @Composable
 fun NoteMenu(event: Event) {
     val core = LocalCore.current
@@ -63,6 +125,7 @@ fun NoteMenu(event: Event) {
     var open by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var reporting by remember { mutableStateOf(false) }
+    var highlighting by remember { mutableStateOf(false) }
     val mine = event.pubkey == core.me
     val saved = event.id in bookmarks
 
@@ -83,6 +146,12 @@ fun NoteMenu(event: Event) {
                 context.copy("nostr:" + Nip19.nevent(event.id, listOf(core.hintFor(event.id)).filter { it.isNotEmpty() }, event.pubkey))
                 nav.say(str(R.string.link_copied))
             })
+            if (event.kind == Kind.NOTE || event.kind == Kind.ARTICLE) {
+                DropdownMenuItem(text = { Text(str(R.string.highlight)) }, onClick = {
+                    open = false
+                    highlighting = true
+                })
+            }
             if (mine) {
                 DropdownMenuItem(text = { Text(str(R.string.delete), color = MaterialTheme.colorScheme.error) }, onClick = {
                     open = false
@@ -97,6 +166,7 @@ fun NoteMenu(event: Event) {
         }
     }
 
+    if (highlighting) HighlightSheet(event) { highlighting = false }
     if (deleting) {
         AlertDialog(
             onDismissRequest = { deleting = false },
