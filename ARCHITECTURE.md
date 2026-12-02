@@ -101,6 +101,8 @@ A feed says "Nothing here yet" only after its relays have answered (or 10 second
 
 New posts that arrive while you're scrolled down wait behind the "new posts" pill in `ui/Home.kt`.
 
+**Lists (NIP-51).** Your follow sets (kind 30000), interest sets (kind 30015) and followed hashtags (kind 10015) are fetched with your other lists and kept in `Core.lists`, private entries included when they can be opened without a prompt (`core/Lists.kt` reads them). Each opens as a feed from the Lists button beside search: a follow set uses the outbox model like Following, and hashtags are asked from your read relays and the defaults. Someone can be added to a follow set, or a new one started, from their profile's menu, and a hashtag followed from its page. Zino changes only public entries.
+
 Trending counts reactions and boosts from the last day. With the trusted network setting on, Global and Trending only show people you follow and the people they follow. That network is worked out once a day from the follow lists of the people you follow. Those lists are heavy, so they're asked from the lookup relays first, and from general relays only for the lists the lookup relays didn't have.
 
 ## Posts
@@ -234,6 +236,7 @@ Some text still comes in English from places that can't use Android resources: w
 | Relays and relay details | `ui/Relays.kt` |
 | Settings, accounts, profile editing, sign-in | `ui/Settings.kt` |
 | Muted words and hashtags | `ui/Mutes.kt` |
+| Lists and their feeds | `ui/Lists.kt` |
 | QR scanning and codes | `ui/Qr.kt` |
 | Voice message player and recorder | `ui/Voice.kt` |
 | Theme, fonts, colours | `ui/Theme.kt` |

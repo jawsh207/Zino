@@ -328,6 +328,24 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         arrayOf(pubkey, kind.toString()),
     ).firstOrNull()
 
+    /** Every stored event of these kinds by one person, like all their NIP-51 sets. */
+    fun allOf(pubkey: String, kinds: Collection<Int>): List<Event> = events(
+        "SELECT $COLUMNS FROM events WHERE pubkey=? AND kind IN (${kinds.joinToString(",")}) ORDER BY created_at DESC",
+        arrayOf(pubkey),
+    )
+
+    /** Top-level posts by any of [people], newest first, before [until]: a follow set's feed from the cache. */
+    fun peopleFeed(people: Collection<String>, limit: Int, until: Long): List<Event> {
+        if (people.isEmpty()) return emptyList()
+        val chunk = people.take(900)
+        val marks = chunk.joinToString(",") { "?" }
+        return events(
+            """SELECT $COLUMNS FROM events WHERE kind IN ($POST_KINDS) AND root IS NULL AND created_at < ?
+               AND pubkey IN ($marks) ORDER BY created_at DESC LIMIT ?""",
+            arrayOf(until.toString()) + chunk + limit.toString(),
+        )
+    }
+
     /** The newest event of a kind for each of these people. */
     fun latestOfKind(pubkeys: Collection<String>, kind: Int): List<Event> {
         if (pubkeys.isEmpty()) return emptyList()

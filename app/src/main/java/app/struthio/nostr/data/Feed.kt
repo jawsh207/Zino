@@ -1,8 +1,8 @@
 /*
  * Feeds: one scrolling list of posts. A feed shows what's already stored at once, then asks the
  * right relays for newer posts and keeps listening, and loads older posts as you scroll. Each kind
- * of feed (Following, Global, a profile, a hashtag and so on) decides which relays to ask and what
- * to keep.
+ * of feed (Following, Global, a profile, a hashtag, one of your lists and so on) decides which
+ * relays to ask and what to keep.
  */
 package app.struthio.nostr.data
 
@@ -43,6 +43,10 @@ sealed interface FeedSource {
     data class Search(val query: String) : FeedSource
     /** Posts you've bookmarked. */
     data object Bookmarks : FeedSource
+    /** Posts by the people in one of your follow sets (NIP-51), from the relays they write to. */
+    data class People(val people: List<String>) : FeedSource
+    /** Posts with any of the hashtags in one of your interest lists (NIP-51). */
+    data class Topics(val hashtags: List<String>) : FeedSource
 }
 
 /** One list of notes: cache first, then live from the relays that matter for it. */
@@ -122,6 +126,7 @@ class Feed(private val core: Core, private val source: FeedSource) {
         FeedSource.Following -> core.store.followingFeed(PAGE, until)
         is FeedSource.Author -> core.store.authorNotes(source.pubkey, PAGE, until)
         FeedSource.Global, FeedSource.MyRelays -> core.store.relayFeed(feedRelays(), PAGE, until)
+        is FeedSource.People -> core.store.peopleFeed(source.people, PAGE, until)
         else -> emptyList()
     }
 
@@ -156,7 +161,11 @@ class Feed(private val core: Core, private val source: FeedSource) {
     private fun filterFor(authors: Collection<String>?, since: Long?, until: Long? = null) = Filter(
         authors = authors,
         kinds = kinds,
-        tags = (source as? FeedSource.Hashtag)?.let { mapOf("t" to listOf(it.tag.lowercase())) } ?: emptyMap(),
+        tags = when (val s = source) {
+            is FeedSource.Hashtag -> mapOf("t" to listOf(s.tag.lowercase()))
+            is FeedSource.Topics -> mapOf("t" to s.hashtags)
+            else -> emptyMap()
+        },
         since = since,
         until = until,
         // Most of an open stream is dropped by the filter, so ask for more of it.
@@ -176,11 +185,14 @@ class Feed(private val core: Core, private val source: FeedSource) {
                 relays.associateWith { setOf(s.pubkey) }
             }
             FeedSource.MyRelays -> (core.readRelays() + core.writeRelays()).associateWith { emptySet() }
+            is FeedSource.People -> core.outbox(s.people)
+            // Hashtags aren't tied to anyone's relays, so your own and the defaults are asked.
+            is FeedSource.Topics -> (core.readRelays() + Core.DEFAULT_RELAYS).associateWith { emptySet() }
             else -> feedRelays().associateWith { emptySet() }
         }
         val waiting = java.util.concurrent.atomic.AtomicInteger(0)
         for ((relay, authors) in coverage) {
-            if (source == FeedSource.Following && authors.isEmpty()) continue
+            if ((source == FeedSource.Following || source is FeedSource.People) && authors.isEmpty()) continue
             val groups = if (authors.isEmpty()) listOf(null) else authors.chunked(Core.MAX_AUTHORS)
             for (group in groups) {
                 waiting.incrementAndGet()
@@ -210,6 +222,7 @@ class Feed(private val core: Core, private val source: FeedSource) {
         core.ingest(event, relay)
         if (source == FeedSource.Following && event.pubkey !in core.follows.value) return
         if (source is FeedSource.Author && event.pubkey != (source as FeedSource.Author).pubkey) return
+        if (source is FeedSource.People && event.pubkey !in (source as FeedSource.People).people) return
         add(event)
         scheduleFlush()
     }
@@ -282,7 +295,7 @@ class Feed(private val core: Core, private val source: FeedSource) {
         if (cached.size >= PAGE / 2) return
         coroutineScope {
             for ((relay, authors) in coverage) {
-                if (source == FeedSource.Following && authors.isEmpty()) continue
+                if ((source == FeedSource.Following || source is FeedSource.People) && authors.isEmpty()) continue
                 val groups = if (authors.isEmpty()) listOf(null) else authors.chunked(Core.MAX_AUTHORS)
                 groups.forEach { group -> launch { core.pool.query(setOf(relay), listOf(filterFor(group, null, oldest)), 5000, ::receive) } }
             }

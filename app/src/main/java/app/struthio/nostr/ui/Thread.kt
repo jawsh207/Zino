@@ -35,6 +35,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -242,17 +244,36 @@ fun ThreadScreen(screen: Screen.Thread) {
     }
 }
 
-/** Posts with a hashtag. */
+/** Posts with a hashtag, and a button to follow it (NIP-51 interests). */
 @Composable
 fun HashtagScreen(tag: String) {
     val core = LocalCore.current
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
     val feed = remember(tag) { Feed(core, FeedSource.Hashtag(tag)) }
+    val lists by core.lists.collectAsState()
+    val following = remember(lists, tag) { core.followsHashtag(tag) }
+    var busy by remember { mutableStateOf(false) }
     DisposableEffect(feed) {
         feed.start()
         onDispose { feed.stop() }
     }
     Column(Modifier.fillMaxSize()) {
-        BackBar("#$tag")
+        BackBar("#$tag") {
+            TextButton(
+                {
+                    busy = true
+                    scope.act(nav) {
+                        try {
+                            core.setFollowedHashtag(tag, !following)
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                enabled = !busy,
+            ) { Text(if (following) str(R.string.unfollow_hashtag) else str(R.string.follow_hashtag)) }
+        }
         NoteList(feed, Modifier.weight(1f))
     }
 }

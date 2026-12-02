@@ -67,6 +67,9 @@ import app.struthio.nostr.core.reactionGlyph
 import app.struthio.nostr.core.customGlyph
 import app.struthio.nostr.core.replyTags
 import app.struthio.nostr.core.subjectOf
+import app.struthio.nostr.core.UserList
+import app.struthio.nostr.core.parseList
+import app.struthio.nostr.core.withEntry
 import app.struthio.nostr.core.MonitorSummary
 import app.struthio.nostr.core.RELAY_REPORT
 import app.struthio.nostr.core.reportIds
@@ -228,6 +231,9 @@ class Core(
     private var statsJob: Job? = null
     /** The pending save of shared settings, replaced by each new change. */
     private var settingsJob: Job? = null
+    /** Your lists of people and hashtags (NIP-51), as feeds: the interests list first, then sets by title. */
+    val lists = MutableStateFlow<List<UserList>>(emptyList())
+
     /** Your private relays (NIP-37), where drafts go; empty until the list is found and opened. */
     @Volatile private var privateRelays: List<String> = emptyList()
     private val statsFetched = HashMap<String, Long>()
@@ -355,6 +361,7 @@ class Core(
             Kind.APP_DATA -> if (e.pubkey == me && e.tags.value("d") == SETTINGS_D) scope.launch { applySyncedSettings(e) }
             Kind.DRAFT -> if (e.pubkey == me && e.tags.value("d") == NOTE_DRAFT_D) scope.launch { applyRelayDraft(e) }
             Kind.PRIVATE_RELAYS -> if (e.pubkey == me) scope.launch { applyPrivateRelays(e) }
+            Kind.FOLLOW_SET, Kind.INTEREST_SET, Kind.INTERESTS -> if (e.pubkey == me) scope.launch { refreshLists() }
         }
     }
 
@@ -701,11 +708,12 @@ class Core(
         trustedSet.value = store.trusted()
     }
 
-    /** Takes up the account's mutes, bookmarks and private relays from the database. */
+    /** Takes up the account's mutes, bookmarks, private relays and lists from the database. */
     private suspend fun applyCachedMutes(pubkey: String) {
         store.latest(pubkey, Kind.MUTES)?.let { applyMutes(it) }
         store.latest(pubkey, Kind.BOOKMARKS)?.let { applyBookmarks(it) }
         store.latest(pubkey, Kind.PRIVATE_RELAYS)?.let { applyPrivateRelays(it) }
+        refreshLists()
     }
 
     /** Refuses to sign in as someone who already has their own account on this phone. */
@@ -924,14 +932,15 @@ class Core(
             val own = Filter(authors = listOf(pubkey), kinds = OWN_LISTS)
             val settings = Filter(authors = listOf(pubkey), kinds = listOf(Kind.APP_DATA), tags = mapOf("d" to listOf(SETTINGS_D)))
             val draft = Filter(authors = listOf(pubkey), kinds = listOf(Kind.DRAFT), tags = mapOf("d" to listOf(NOTE_DRAFT_D)))
+            val sets = Filter(authors = listOf(pubkey), kinds = listOf(Kind.FOLLOW_SET, Kind.INTEREST_SET))
             val asked = (lookupRelays() + DEFAULT_RELAYS).toSet() + writeRelays()
-            pool.query(asked, listOf(own, settings, draft), onEvent = ::ingest)
+            pool.query(asked, listOf(own, settings, draft, sets), onEvent = ::ingest)
             delay(300)
             // The relay list usually arrives in that first round. Lists kept only on the
             // account's own relays can only be found by asking those relays too (NIP-65).
             val mine = writeRelays() + readRelays() - asked
             if (mine.isNotEmpty()) {
-                pool.query(mine, listOf(own, settings, draft), onEvent = ::ingest)
+                pool.query(mine, listOf(own, settings, draft, sets), onEvent = ::ingest)
                 delay(300)
             }
             sessionLoaded.value = true
@@ -1995,6 +2004,62 @@ class Core(
         changes.tryEmit(Unit)
     }
 
+    // Lists (NIP-51)
+
+    /**
+     * Reads your follow sets, interest sets and interests list from the database, opening their
+     * private entries when that needs no prompt. Lists with nothing in them are left out: emptying
+     * a set is how many apps delete it.
+     */
+    private suspend fun refreshLists() {
+        val pubkey = me ?: return
+        val active = signer.value
+        val found = store.allOf(pubkey, listOf(Kind.FOLLOW_SET, Kind.INTEREST_SET, Kind.INTERESTS)).map { e ->
+            // Only NIP-44 is read; the old NIP-04 form ("?iv=") is left alone.
+            val private = if (active != null && e.content.isNotBlank() && "?iv=" !in e.content) {
+                runCatching { parseTags(org.json.JSONArray(active.nip44Decrypt(e.content, pubkey, background = true))) }.getOrNull().orEmpty()
+            } else {
+                emptyList()
+            }
+            parseList(e, private)
+        }
+        lists.value = found.filter { it.people.isNotEmpty() || it.hashtags.isNotEmpty() }
+            .sortedWith(compareBy<UserList> { it.kind != Kind.INTERESTS }.thenBy { it.title.lowercase() })
+    }
+
+    /** Your follow sets, for adding someone to one; empty ones too, so a new set shows before it has anyone. */
+    fun followSets(): List<UserList> {
+        val pubkey = me ?: return emptyList()
+        return store.allOf(pubkey, listOf(Kind.FOLLOW_SET)).map { parseList(it) }.sortedBy { it.title.lowercase() }
+    }
+
+    /**
+     * Adds someone to a follow set or takes them out. With no [d], a new set called [title] is
+     * started. Only public entries change; private ones stay as they were.
+     */
+    suspend fun setInList(d: String?, title: String, pubkey: String, add: Boolean) {
+        val mine = author()
+        val current = d?.let { store.address(Kind.FOLLOW_SET, mine, it) ?: throw UserError(str(R.string.could_not_reach_your_relays_try)) }
+        val base = current?.tags ?: listOf(listOf("d", Hex.encode(randomBytes(8))), listOf("title", title.trim()))
+        publish(Draft(mine, nowSeconds(), Kind.FOLLOW_SET, withEntry(base, "p", pubkey, add), current?.content.orEmpty()))
+        refreshLists()
+    }
+
+    /** Follows or unfollows a hashtag, on the newest interests list from your relays (NIP-51 kind 10015). */
+    suspend fun setFollowedHashtag(tag: String, follow: Boolean) {
+        val mine = author()
+        val value = tag.trim().removePrefix("#").lowercase()
+        if (value.isEmpty()) return
+        if (!latestFromRelays(mine, Kind.INTERESTS)) throw UserError(str(R.string.could_not_reach_your_relays_try))
+        val current = store.latest(mine, Kind.INTERESTS)
+        publish(Draft(mine, nowSeconds(), Kind.INTERESTS, withEntry(current?.tags.orEmpty(), "t", value, follow), current?.content.orEmpty()))
+        refreshLists()
+    }
+
+    /** True if you follow this hashtag. */
+    fun followsHashtag(tag: String): Boolean =
+        lists.value.any { it.kind == Kind.INTERESTS && tag.lowercase() in it.hashtags }
+
     // Drafts on every device (NIP-37)
 
     /** The unfinished new note, as last typed on this phone or taken from another device. */
@@ -2588,7 +2653,7 @@ class Core(
         val DEFAULT_DM_RELAYS = listOf("wss://auth.nostr1.com", "wss://nos.lol")
         val DEFAULT_MEDIA_SERVERS = listOf("https://blossom.primal.net", "https://blossom.band")
 
-        val OWN_LISTS = listOf(Kind.METADATA, Kind.FOLLOWS, Kind.MUTES, Kind.BOOKMARKS, Kind.RELAYS, Kind.SEARCH_RELAYS, Kind.DM_RELAYS, Kind.MEDIA_SERVERS, Kind.PRIVATE_RELAYS)
+        val OWN_LISTS = listOf(Kind.METADATA, Kind.FOLLOWS, Kind.MUTES, Kind.BOOKMARKS, Kind.RELAYS, Kind.SEARCH_RELAYS, Kind.DM_RELAYS, Kind.MEDIA_SERVERS, Kind.PRIVATE_RELAYS, Kind.INTERESTS)
         val PUBLIC_LISTS = listOf(Kind.METADATA, Kind.FOLLOWS, Kind.RELAYS, Kind.DM_RELAYS, Kind.MEDIA_SERVERS)
         val STAT_KINDS = listOf(Kind.NOTE, Kind.REPOST, Kind.REACTION, Kind.COMMENT, Kind.VOICE_REPLY, Kind.ZAP_RECEIPT)
         val ALERT_KINDS = listOf(Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY, Kind.REPOST, Kind.REACTION, Kind.ZAP_RECEIPT)

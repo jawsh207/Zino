@@ -18,6 +18,7 @@ The name comes from *struzzino*, Italian for a baby ostrich, cut down to its las
 - A follows-of-follows filter for Global and Trending
 - Several accounts on one phone, each kept separate, switched from Settings, with notifications for all of them
 - Muted words and hashtags
+- Lists of people and followed hashtags, each as a feed, including lists made in other apps
 - Posts, reactions and messages made without a connection are kept and sent once it's back
 - Long-press shortcuts on the app icon: New post, Messages and Scan QR code
 - Home screen widgets: Write a post, Wallet balance, and the newest posts from people you follow
@@ -50,7 +51,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | 47 | Nostr Wallet Connect, NIP-44 only |
 | 50 | Search |
 | 49 | Encrypted key backup |
-| 51 | Mute list (people, words and hashtags), bookmarks, search relays |
+| 51 | Mute list (people, words and hashtags), bookmarks, search relays, follow sets, interest sets and followed hashtags as feeds |
 | 55 | External signer apps |
 | 56 | Reports |
 | 57 | Zaps, including split tags and receipt validation |

@@ -181,6 +181,7 @@ fun ProfileScreen(pubkey: String) {
     var statuses by remember(pubkey) { mutableStateOf(emptyList<Status>()) }
     LaunchedEffect(pubkey) { statuses = core.statusesOf(pubkey) }
     var editingStatus by remember { mutableStateOf(false) }
+    var addingToList by remember { mutableStateOf(false) }
     val identities by produceState(emptyList<Identity>(), pubkey) { value = core.identitiesOf(pubkey) }
     var tab by rememberSaveable(pubkey) { mutableStateOf(ProfileTab.POSTS) }
     val lightning = lightningLabel(profile?.lud16, profile?.lud06)
@@ -317,6 +318,10 @@ fun ProfileScreen(pubkey: String) {
                         showQr = true
                     })
                     if (!isMe) {
+                        DropdownMenuItem(text = { Text(str(R.string.add_to_list)) }, onClick = {
+                            menu = false
+                            addingToList = true
+                        })
                         val isMuted = pubkey in muted
                         DropdownMenuItem(text = { Text(if (isMuted) str(R.string.unmute) else str(R.string.mute)) }, onClick = {
                             menu = false
@@ -327,6 +332,7 @@ fun ProfileScreen(pubkey: String) {
             }
         }
     }
+    if (addingToList) AddToListSheet(pubkey) { addingToList = false }
     if (editingStatus) {
         StatusDialog(
             current = statuses.firstOrNull { !it.music }?.text.orEmpty(),
