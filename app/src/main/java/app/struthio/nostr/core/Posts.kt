@@ -75,6 +75,32 @@ fun contextOf(passage: String, content: String): String? {
         ?.takeIf { loose(it) != want }?.take(1000)
 }
 
+/** A passage shared into Zino from another app, and the web page it came from, if that came along. */
+data class SharedPassage(val text: String, val url: String?)
+
+/**
+ * Splits text shared from another app into the passage and the page's address. Browsers send the
+ * selection with the page's address after it, often as a link to the passage itself
+ * (`#:~:text=`), which is cut back to the page. Quote marks around the selection are dropped.
+ */
+fun parseShared(shared: String): SharedPassage {
+    val links = Regex("""https://\S+""").findAll(shared).toList()
+    val link = links.lastOrNull()
+    val text = (if (link != null) shared.removeRange(link.range) else shared)
+        .trim().trim('"', '“', '”', '\'', '‘', '’').trim()
+    val url = link?.value?.substringBefore("#:~:")?.trimEnd('.', ',', ')')
+    // Only a link with nothing else shared is a page without a passage.
+    return if (text.isEmpty() && url != null) SharedPassage("", url) else SharedPassage(text, url)
+}
+
+/** Tags for highlighting a passage of a web page (NIP-84): the page as its source, and a comment if there is one. */
+fun pageHighlightTags(url: String, comment: String): Tags {
+    val tags = ArrayList<List<String>>()
+    tags += listOf("r", url, "source")
+    comment.trim().takeIf { it.isNotEmpty() }?.let { tags += listOf("comment", it) }
+    return tags
+}
+
 /**
  * Tags for highlighting a passage of [source] (NIP-84): the post or article it's from (an article
  * also by address), its author as the author, the paragraph around it, and a comment if there is one.

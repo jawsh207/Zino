@@ -2,7 +2,8 @@
  * The long-press shortcuts on Zino's launcher icon (New post, Messages, Scan QR code) and the
  * actions they and the home screen widgets open Zino with. Each action is turned into a "zino:"
  * link, which travels to the screens the same way a nostr: link does, so the screens have one
- * place that opens things.
+ * place that opens things. Text shared into Zino from another app becomes a "zino://highlight"
+ * link carrying it, which opens the sheet for highlighting it (NIP-84).
  *
  * The shortcuts are added from code rather than from res/xml: a shortcut written in XML has to
  * name the app's package, and test builds have a ".debug" one of their own.
@@ -14,6 +15,7 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.Icon
+import android.net.Uri
 
 /** The things Zino can be opened straight to from a shortcut or a widget. */
 object Shortcuts {
@@ -28,14 +30,24 @@ object Shortcuts {
     const val LINK_SCAN = "zino:scan"
     const val LINK_WALLET = "zino:wallet"
 
+    /** Text shared from another app, to highlight; the text rides along as `?text=`. */
+    const val LINK_HIGHLIGHT = "zino://highlight"
+
     /** What to open for [intent]: one of the links above, a nostr: link, or nothing. */
     fun linkOf(intent: Intent?): String? = when (intent?.action) {
         COMPOSE -> LINK_COMPOSE
         MESSAGES -> LINK_MESSAGES
         SCAN -> LINK_SCAN
         WALLET -> LINK_WALLET
+        Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let {
+            LINK_HIGHLIGHT + "?text=" + Uri.encode(it)
+        }
         else -> intent?.dataString
     }
+
+    /** The text a highlight link carries, or null if [link] isn't one. */
+    fun sharedText(link: String): String? =
+        if (link.startsWith("$LINK_HIGHLIGHT?")) Uri.parse(link).getQueryParameter("text") else null
 
     /** An intent that opens Zino with [action]. */
     fun intent(context: Context, action: String): Intent =

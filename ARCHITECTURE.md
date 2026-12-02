@@ -187,6 +187,8 @@ Message notifications never say who sent the message or what it says.
 
 ## Shortcuts and widgets
 
+**Sharing into Zino.** Zino shows up as "Highlight on Zino" when text is shared from another app, like a passage selected in a browser. `Shortcuts.linkOf` turns the shared text into a `zino://highlight` link, and `ui/App.kt` opens a sheet with the passage and the page's address split out of it (`parseShared` in `core/Posts.kt`; browsers send the address after the text, often as a link to the passage, which is cut back to the page). The highlight names the page with an `r` tag (NIP-84).
+
 **Long-press shortcuts.** Holding Zino's icon offers New post, Messages and Scan QR code. `Shortcuts.install` adds them from code each time the app starts, replacing them only when their names change, since a shortcut written in XML must name the package and test builds have a `.debug` one. Each opens `MainActivity` with an action, which `Shortcuts.linkOf` turns into a `zino:` link (`zino:compose`, `zino:messages`, `zino:scan`, `zino:wallet`). It travels to `ui/App.kt` through the same `deepLink` as a `nostr:` link. Scan QR code opens the scanner over the app and opens what it reads like any other link: a profile, a post or a wallet connection.
 
 **Widgets** are plain app widgets (`AppWidgetProvider` and `RemoteViews`), not Jetpack Glance, so they need no library. They show the account in use and never go to the network themselves:

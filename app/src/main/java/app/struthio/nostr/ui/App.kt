@@ -1,7 +1,8 @@
 /*
  * The app's frame and navigation: the four tabs (Home, Messages, Wallet, Notifications), a stack
  * of screens on top of them, the back gesture, snackbar messages, and opening nostr: links and
- * the "zino:" links that launcher shortcuts and widgets send (see Shortcuts.kt).
+ * the "zino:" links that launcher shortcuts and widgets send, and text shared from other apps (see
+ * Shortcuts.kt).
  */
 package app.struthio.nostr.ui
 
@@ -60,6 +61,8 @@ import app.struthio.nostr.core.Entity
 import app.struthio.nostr.core.Nip19
 import app.struthio.nostr.data.Core
 import app.struthio.nostr.data.FeedSource
+import app.struthio.nostr.core.SharedPassage
+import app.struthio.nostr.core.parseShared
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -171,6 +174,7 @@ fun App(core: Core, deepLink: MutableStateFlow<String?>) {
     var pendingWallet by remember { mutableStateOf<String?>(null) }
     val link by deepLink.collectAsState()
     var scanning by remember { mutableStateOf(false) }
+    var shared by remember { mutableStateOf<SharedPassage?>(null) }
 
     LaunchedEffect(link, signer) {
         val target = link ?: return@LaunchedEffect
@@ -188,6 +192,7 @@ fun App(core: Core, deepLink: MutableStateFlow<String?>) {
             }
             Shortcuts.LINK_SCAN -> scanning = true
         }
+        Shortcuts.sharedText(target)?.let { shared = parseShared(it) }
         if (target.startsWith("zino:")) return@LaunchedEffect
         if (target.startsWith("nostr+walletconnect:")) {
             pendingWallet = target
@@ -316,5 +321,7 @@ fun App(core: Core, deepLink: MutableStateFlow<String?>) {
                 if (opens) deepLink.value = text else nav.say(str(R.string.not_a_nostr_code))
             }) { scanning = false }
         }
+        // Text shared from another app, to highlight (NIP-84).
+        shared?.let { PageHighlightSheet(it) { shared = null } }
     }
 }
