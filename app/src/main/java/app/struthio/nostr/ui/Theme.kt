@@ -44,19 +44,19 @@ fun Typography.withFontFamily(family: FontFamily): Typography = copy(
 )
 
 /**
- * The same theme as Dialtone, Twill and Contacts: wallpaper colour following the system's
- * light/dark setting, Google Sans Flex, Material 3 Expressive. Colour roles: pages use
- * background/surface (surfaceContainerLow), the bottom bar keeps its default surfaceContainer,
- * cards use surfaceBright, search bars use surfaceContainerHighest. Accent colours are only for
- * highlights: the FAB, selection, links, own message bubbles.
+ * Wallpaper colour following the system's light/dark setting, Google Sans Flex, Material 3
+ * Expressive. Colour roles match the system Settings app, so cards stand out the same way: pages
+ * use surfaceContainer (as does the bottom bar, which blends into them), cards use surfaceBright,
+ * search bars use surfaceContainerLowest in light mode and surfaceContainerHighest in dark.
+ * Accent colours are only for highlights: the FAB, selection, links, own message bubbles.
  */
 @Composable
 fun ZinoTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val context = LocalContext.current
     val wallpaper = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     val colorScheme = wallpaper.copy(
-        background = wallpaper.surfaceContainerLow,
-        surface = wallpaper.surfaceContainerLow,
+        background = wallpaper.surfaceContainer,
+        surface = wallpaper.surfaceContainer,
     )
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
