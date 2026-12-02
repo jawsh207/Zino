@@ -67,6 +67,9 @@ import app.struthio.nostr.core.reactionGlyph
 import app.struthio.nostr.core.customGlyph
 import app.struthio.nostr.core.replyTags
 import app.struthio.nostr.core.subjectOf
+import app.struthio.nostr.core.AppHandler
+import app.struthio.nostr.core.parseHandler
+import app.struthio.nostr.core.rankHandlers
 import app.struthio.nostr.core.UserList
 import app.struthio.nostr.core.parseList
 import app.struthio.nostr.core.withEntry
@@ -1782,6 +1785,26 @@ class Core(
             listOf(Filter(kinds = listOf(RELAY_REPORT), tags = mapOf("d" to reportIds(url)), since = since, limit = 100)),
         ) { e, _ -> synchronized(found) { found += e } }
         summarizeReports(synchronized(found) { found.toList() }, since)
+    }
+
+    /**
+     * Apps that can open events of [kind] (NIP-89), the ones people you follow recommend first.
+     * Asked fresh each time and not stored, as it's only for the one sheet.
+     */
+    suspend fun handlersFor(kind: Int): List<AppHandler> = withContext(Dispatchers.IO) {
+        val infos = ArrayList<Event>()
+        val picks = ArrayList<Event>()
+        val people = follows.value.take(MAX_AUTHORS)
+        val filters = listOfNotNull(
+            Filter(kinds = listOf(Kind.HANDLER_INFO), tags = mapOf("k" to listOf(kind.toString())), limit = 50),
+            people.takeIf { it.isNotEmpty() }?.let {
+                Filter(authors = it, kinds = listOf(Kind.HANDLER_PICK), tags = mapOf("d" to listOf(kind.toString())), limit = 100)
+            },
+        )
+        pool.query((readRelays() + lookupRelays() + DEFAULT_RELAYS).toSet(), filters) { e, _ ->
+            synchronized(infos) { if (e.kind == Kind.HANDLER_INFO) infos += e else picks += e }
+        }
+        synchronized(infos) { rankHandlers(infos.mapNotNull(::parseHandler), picks.toList()) }
     }
 
     /** An addressable event (article, editable video) from its `kind:pubkey:d` address. */

@@ -61,6 +61,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | 78 | Settings that follow your account to other devices, encrypted to yourself |
 | 84 | Highlights in feeds, with the post, article or page they came from |
 | 88 | Polls |
+| 89 | Opening kinds Zino doesn't show in another app, the ones people you follow recommend first |
 | 92 | Media attachments, with blurred previews while pictures load |
 | A0 | Voice messages: playing them in feeds and threads, and recording your own |
 | B7 | Blossom uploads and media server lists |

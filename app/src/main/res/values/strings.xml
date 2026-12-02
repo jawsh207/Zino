@@ -526,4 +526,9 @@
     <string name="create">Create</string>
     <string name="follow_hashtag">Follow</string>
     <string name="unfollow_hashtag">Unfollow</string>
+    <string name="a_kind_x_event">A kind %1$d event, which Zino doesn\'t show itself.</string>
+    <string name="an_app_on_this_phone">An app on this phone</string>
+    <string name="looking_for_apps">Looking for apps…</string>
+    <string name="no_web_apps_found_for_this">No web apps found for this kind.</string>
+    <string name="no_app_can_open_this">No app on this phone can open this</string>
 </resources>

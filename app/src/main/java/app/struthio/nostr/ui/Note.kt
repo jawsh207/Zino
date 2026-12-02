@@ -1,7 +1,8 @@
 /*
  * How a post looks everywhere: its header, its subject (NIP-14), its text with working links,
  * mentions and custom emoji, its pictures, videos, polls, invoices and quoted posts, highlights
- * (NIP-84), voice messages (NIP-A0), a content warning when there is one, and the buttons to reply, boost, react and zap.
+ * (NIP-84), voice messages (NIP-A0), a way to open kinds it doesn't draw elsewhere (NIP-89), a
+ * content warning when there is one, and the buttons to reply, boost, react and zap.
  */
 package app.struthio.nostr.ui
 
@@ -47,6 +48,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -100,6 +102,8 @@ import app.struthio.nostr.core.titleOf
 import app.struthio.nostr.core.subjectOf
 import app.struthio.nostr.core.highlightOf
 import app.struthio.nostr.core.voiceOf
+import app.struthio.nostr.core.AppHandler
+import app.struthio.nostr.core.value
 import app.struthio.nostr.core.videoPost
 import app.struthio.nostr.core.parseContent
 import app.struthio.nostr.core.parsePoll
@@ -262,12 +266,87 @@ fun NoteBody(event: Event, detail: Boolean = false, inQuote: Boolean = false) {
         HighlightBody(event, detail, inQuote)
         return
     }
+    if (event.kind !in Kind.DRAWN) {
+        OtherKind(event, inQuote)
+        return
+    }
     if (event.kind == Kind.VOICE || event.kind == Kind.VOICE_REPLY) {
         val voice = remember(event.id) { voiceOf(event) }
         if (voice != null) VoicePlayer(voice.url, voice.seconds, voice.waveform) else NoteContent(event, detail, inQuote)
         return
     }
     NoteContent(event, detail, inQuote)
+}
+
+/**
+ * An event of a kind Zino doesn't draw: its `alt` description (NIP-31) or the start of its content,
+ * and a button to open it in an app that can (NIP-89).
+ */
+@Composable
+private fun OtherKind(event: Event, inQuote: Boolean) {
+    var choosing by remember(event.id) { mutableStateOf(false) }
+    val about = event.tags.value("alt")?.takeIf { it.isNotBlank() }
+        ?: event.content.trim().takeIf { it.isNotEmpty() && !it.startsWith("{") }
+        ?: str(R.string.a_kind_x_event, event.kind)
+    Text(
+        about,
+        modifier = Modifier.padding(top = if (inQuote) 4.dp else 12.dp),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = if (inQuote) 3 else 8,
+        overflow = TextOverflow.Ellipsis,
+    )
+    if (inQuote) return
+    OutlinedButton({ choosing = true }, Modifier.padding(top = 8.dp)) { Text(str(R.string.open_in_another_app)) }
+    if (choosing) HandlerSheet(event) { choosing = false }
+}
+
+/**
+ * Where to open an event: an app on this phone that takes `nostr:` links, or one of the web apps
+ * that say they handle its kind, those recommended by people you follow first.
+ */
+@Composable
+private fun HandlerSheet(event: Event, onDismiss: () -> Unit) {
+    val core = LocalCore.current
+    val nav = LocalNav.current
+    val context = LocalContext.current
+    val code = remember(event.id) {
+        if (Kind.isAddressable(event.kind)) Nip19.naddr(event.tags.value("d").orEmpty(), event.pubkey, event.kind)
+        else Nip19.nevent(event.id, author = event.pubkey)
+    }
+    val handlers by produceState<List<AppHandler>?>(null, event.kind) { value = runCatching { core.handlersFor(event.kind) }.getOrDefault(emptyList()) }
+    /** Opens a link in whatever app takes it, saying so if none does. */
+    fun open(link: String, chooser: Boolean) {
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+        val intent = if (chooser) {
+            // Zino takes nostr: links too, so it's left out of the choice.
+            Intent.createChooser(view, str(R.string.open_in_another_app))
+                .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(android.content.ComponentName(context, app.struthio.nostr.MainActivity::class.java)))
+        } else {
+            view
+        }
+        if (runCatching { context.startActivity(intent) }.isFailure) nav.say(str(R.string.no_app_can_open_this))
+        onDismiss()
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(str(R.string.open_in_another_app), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+            DropdownMenuItem(text = { Text(str(R.string.an_app_on_this_phone)) }, onClick = { open("nostr:$code", chooser = true) })
+            val list = handlers
+            when {
+                list == null -> Text(str(R.string.looking_for_apps), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                list.isEmpty() -> Text(str(R.string.no_web_apps_found_for_this), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                else -> list.take(8).forEach { handler ->
+                    val link = handler.linkFor(code) ?: return@forEach
+                    DropdownMenuItem(
+                        text = { Text(handler.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = handler.picture?.let { { NetImage(it, 32.dp, Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))) } },
+                        onClick = { open(link, chooser = false) },
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**
