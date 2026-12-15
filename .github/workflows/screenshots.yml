@@ -1,0 +1,72 @@
+name: Screenshots
+
+# Takes the store screenshots: builds the app, opens it on an Android emulator, walks through
+# its main screens (scripts/screenshots.sh) and saves each one as a PNG. The pictures go to the
+# "screenshots" branch, replacing what was there, to be looked over before any are copied into
+# fastlane/metadata/android/en-US/images/phoneScreenshots on main, where the README and the
+# Zapstore listing use them. Run it by hand from the Actions tab.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write # to push the screenshots branch
+
+concurrency:
+  group: screenshots
+  cancel-in-progress: true
+
+jobs:
+  shots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Prepare the Android SDK
+        run: |
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      # The release build's x86_64 APK, shrunk as the real one is; without the release key it is
+      # signed with the debug key, which is all the emulator needs.
+      - name: Build
+        run: |
+          ./gradlew --no-daemon assembleRelease --console=plain
+          cp app/build/outputs/apk/release/app-x86_64-release.apk "$RUNNER_TEMP/app.apk"
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Take the screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          disable-animations: true
+          script: bash scripts/screenshots.sh "$RUNNER_TEMP/app.apk"
+
+      - name: Push them to the screenshots branch
+        run: |
+          ls "$RUNNER_TEMP"/shots/*.png > /dev/null || { echo "::error::No screenshots were taken."; exit 1; }
+          git config user.name 'Jawsh Mizzle'
+          git config user.email 76641448+jawsh207@users.noreply.github.com
+          git checkout --orphan screenshots
+          git rm -rq --cached . && git clean -fdxq -e local.properties
+          cp "$RUNNER_TEMP"/shots/*.png .
+          git add *.png
+          git commit -qm "Screenshots of Zino from run $GITHUB_RUN_ID"
+          git push -f origin screenshots
+          echo "::notice title=Screenshots::$(ls *.png | wc -l) pictures are on the screenshots branch."
