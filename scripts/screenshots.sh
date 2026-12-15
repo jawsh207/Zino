@@ -180,8 +180,17 @@ if tap Trending; then
   sleep 3
 fi
 
+# Back on Zino's screen if a Back went one too far.
+ensure_zino() {
+  on_zino || { adb shell am start -W -n "$LAUNCH" > /dev/null; sleep 4; }
+}
+
+ensure_zino
 if tap "Search notes, people, #tags"; then
-  sleep 2
+  sleep 3
+  # The search screen has its own box; tap it so the text lands there.
+  tap matching "search" > /dev/null
+  sleep 1
   adb shell input text "%23photography"
   adb shell input keyevent KEYCODE_ENTER
   sleep 15
@@ -190,11 +199,14 @@ if tap "Search notes, people, #tags"; then
   adb shell input keyevent KEYCODE_BACK
   sleep 2
 fi
+ensure_zino
 if tap Settings; then sleep 3; shot settings; adb shell input keyevent KEYCODE_BACK; sleep 2; fi
+ensure_zino
 if tap Wallet; then sleep 4; shot wallet; fi
 
 adb shell cmd uimode night yes
 sleep 3
+ensure_zino
 tap Home && sleep 3
 tap Trending && sleep 10
 shot trending-dark
