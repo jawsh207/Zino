@@ -22,3 +22,8 @@ description: |
 license: Apache-2.0
 website: https://github.com/jawsh207/Zino
 tags: [nostr, social, zaps, lightning, material-you]
+images:
+  - ./fastlane/metadata/android/en-US/images/phoneScreenshots/1.png
+  - ./fastlane/metadata/android/en-US/images/phoneScreenshots/2.png
+  - ./fastlane/metadata/android/en-US/images/phoneScreenshots/3.png
+  - ./fastlane/metadata/android/en-US/images/phoneScreenshots/4.png

@@ -4,6 +4,14 @@ A small, fast Nostr client for Android, built with Kotlin and Jetpack Compose in
 
 The name comes from *struzzino*, Italian for a baby ostrich, cut down to its last four letters. Say it ZEE-no.
 
+## Screenshots
+
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="200" alt="Trending"> <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="200" alt="A thread"> <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="200" alt="Wallet">
+
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="200" alt="Create an account or sign in with a key or a signer">
+
+Taken on an emulator by the Screenshots workflow (`.github/workflows/screenshots.yml`).
+
 ## What it does
 
 - Home feeds: Following (outbox model), Trending, Global and your own relays
