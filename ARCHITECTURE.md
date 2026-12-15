@@ -255,3 +255,12 @@ Some text still comes in English from places that can't use Android resources: w
   - `embed-check.sh` checks video embeds.
   - The Negentropy check workflow compares a list of public notes with a real relay (relay.nostr.net by default), to make sure Zino's NIP-77 matches what relays run.
 - **`docs-check.py`** runs on every push and fails the build if a file, class or function has no description. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Publishing on Zapstore
+
+Releases also go to Zapstore, the Nostr app store, by hand from the Actions tab.
+`zapstore.yaml` is the store listing. `.github/workflows/zapstore-publish.yml` builds Zapstore's
+publishing tool with one added file, `.github/zapstore/ci_proof_signer.go`, which signs the app's
+claim with the release key from the repository's secrets, and publishes the newest release
+signed through a bunker (the `SIGN_WITH` secret). `.github/workflows/zapstore-claim.yml` signs
+a claim message from zapstore.dev on its own. See the README's Zapstore section.

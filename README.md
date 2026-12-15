@@ -121,6 +121,33 @@ CI needs four repository secrets (Settings › Secrets and variables › Actions
 
 Keep the keystore and its password backed up privately. Android only accepts updates signed with the same key, and anyone holding it can sign APKs that install over Zino.
 
+## Zapstore
+
+Zino is set up for [Zapstore](https://zapstore.dev), the Nostr app store. `zapstore.yaml` is
+the listing: where releases come from (each GitHub release's signed `Zino-vX.Y.Z-arm64-v8a.apk` and its notes)
+and the text the store shows.
+
+Releases reach Zapstore through **Actions › Zapstore publish**, run from a phone after each
+release. It needs a signer app that holds your Nostr key, such as Amber or nsec.app:
+
+1. In the signer, make a bunker connection and copy its `bunker://` link.
+2. Here, under **Settings › Secrets and variables › Actions**, add it as a secret named
+   `SIGN_WITH`. The same link works for every app and every run.
+3. Open **Actions › Zapstore publish › Run workflow**, give your `npub` and run it. Keep the
+   signer open: it asks you to approve the connection, then each signature, within about 30
+   seconds each.
+
+The first run also claims the app for your key, signing Zapstore's claim with the release key
+from this repository's secrets; the key never leaves the run. A claim lasts about two years.
+The run builds Zapstore's own publishing tool, zsp, with one added file
+(`.github/zapstore/ci_proof_signer.go`) that does that signing. The listing shows on zapstore.dev a few minutes
+after a run. **Dry run** checks everything (listing, APK, claim) without a signer and sends
+nothing.
+
+**Zapstore claim** does the claim alone, for the **Claim this app** button on zapstore.dev:
+paste the message it asks you to sign into **Actions › Zapstore claim › Run workflow**, then
+copy the `signature:` and `cert:` lines from the run's summary back into the claim dialog.
+
 ## License
 
 Zino is licensed under the [Apache License 2.0](LICENSE). Bundled third-party work and its licenses are listed in [NOTICE](NOTICE).
