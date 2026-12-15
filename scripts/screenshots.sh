@@ -2,7 +2,7 @@
 # Store screenshots of Zino, run on an emulator by .github/workflows/screenshots.yml:
 #   bash scripts/screenshots.sh path/to/app.apk
 # Signs in read-only with a public npub (the same one the smoke test uses), so nothing can be
-# published, then walks through the feeds, a thread, search, notifications and the wallet and
+# published, then walks through the feeds, a thread, search, settings and the wallet and
 # saves each screen as a PNG in $RUNNER_TEMP/shots. What shows comes live from relays, so the
 # pictures are looked over before any are used. Steps that don't work are skipped with a
 # warning.
@@ -145,6 +145,8 @@ PKG=app.struthio.nostr
 NPUB=npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6
 
 adb install "$APK" || { echo "::error::Couldn't install the APK."; exit 1; }
+# Gesture navigation, as on a phone set up today.
+adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
 grant_all "$PKG"
 read -r W H < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /' | tr -d '\r')
 LAUNCH=$(adb shell cmd package resolve-activity --brief "$PKG" | tail -1 | tr -d '\r')
@@ -167,19 +169,19 @@ on_zino() { adb shell dumpsys activity activities | grep -m1 topResumedActivity 
 on_zino && ! find_node "Already have a key" > /dev/null || { echo "::error title=Screenshots::Zino didn't sign in."; exit 1; }
 shot following
 
-if tap Trending; then sleep 15; shot trending; fi
-tap Following && sleep 3
+if tap Trending; then
+  sleep 15
+  shot trending
+  # A thread: tap the text of the first post on screen.
+  adb shell input tap $((W / 2)) $((H * 30 / 100))
+  sleep 8
+  shot thread
+  adb shell input keyevent KEYCODE_BACK
+  sleep 3
+fi
 
-# A thread: tap the text of the second post on screen.
-adb shell input tap $((W / 2)) $((H * 55 / 100))
-sleep 8
-shot thread
-adb shell input keyevent KEYCODE_BACK
-sleep 3
-
-if tap Search; then
+if tap "Search notes, people, #tags"; then
   sleep 2
-  tap "Search notes, people, #tags" && sleep 1
   adb shell input text "%23photography"
   adb shell input keyevent KEYCODE_ENTER
   sleep 15
@@ -188,15 +190,14 @@ if tap Search; then
   adb shell input keyevent KEYCODE_BACK
   sleep 2
 fi
-if tap Notifications; then sleep 10; shot notifications; fi
-if tap Messages; then sleep 6; shot messages; fi
+if tap Settings; then sleep 3; shot settings; adb shell input keyevent KEYCODE_BACK; sleep 2; fi
 if tap Wallet; then sleep 4; shot wallet; fi
 
 adb shell cmd uimode night yes
 sleep 3
 tap Home && sleep 3
-tap Following && sleep 10
-shot following-dark
+tap Trending && sleep 10
+shot trending-dark
 adb shell cmd uimode night no
 
 ls -la "$OUT"/*.png
