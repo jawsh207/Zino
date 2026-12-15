@@ -95,6 +95,11 @@ tap() {
 
 # Saves the screen as the next numbered picture, named after what it shows.
 shot() {
+  if [ -n "${PKG:-}" ] && ! adb shell dumpsys activity activities | grep -m1 topResumedActivity | grep -q "$PKG"; then
+    echo "::warning title=Screenshots::Another app is on screen; skipped \"$1\"."
+    adb shell am start -W -n "$LAUNCH" > /dev/null; sleep 3
+    return 0
+  fi
   demo_mode # again each time: once at the start doesn't always stick
   sleep 1
   N=$((N + 1))
@@ -142,15 +147,24 @@ NPUB=npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6
 adb install "$APK" || { echo "::error::Couldn't install the APK."; exit 1; }
 grant_all "$PKG"
 read -r W H < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /' | tr -d '\r')
-adb shell am start -W -n "$(adb shell cmd package resolve-activity --brief "$PKG" | tail -1 | tr -d '\r')" > /dev/null
+LAUNCH=$(adb shell cmd package resolve-activity --brief "$PKG" | tail -1 | tr -d '\r')
+adb shell am start -W -n "$LAUNCH" > /dev/null
 sleep 8
 shot welcome
 tap "nsec, ncryptsec, or npub to browse read-only"
 adb shell input text "$NPUB"
 sleep 1
 hide_keyboard
-tap "Sign in"
-sleep 35
+# The button wakes up once the key has been read; try until the welcome screen has gone.
+for i in 1 2 3 4; do
+  tap "Sign in" > /dev/null
+  sleep 8
+  find_node "Already have a key" > /dev/null || break
+done
+sleep 25
+# Every picture after this one must be Zino's own screen.
+on_zino() { adb shell dumpsys activity activities | grep -m1 topResumedActivity | grep -q "$PKG"; }
+on_zino && ! find_node "Already have a key" > /dev/null || { echo "::error title=Screenshots::Zino didn't sign in."; exit 1; }
 shot following
 
 if tap Trending; then sleep 15; shot trending; fi

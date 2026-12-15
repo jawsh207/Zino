@@ -1,6 +1,7 @@
 name: Screenshots
 
-# Takes the store screenshots: builds the app, opens it on an Android emulator, walks through
+# Takes the store screenshots: builds the app, opens it on an Android emulator (an AOSP image,
+# with nothing from Google), walks through
 # its main screens (scripts/screenshots.sh) and saves each one as a PNG. The pictures go to the
 # "screenshots" branch, replacing what was there, to be looked over before any are copied into
 # fastlane/metadata/android/en-US/images/phoneScreenshots on main, where the README and the
@@ -53,7 +54,7 @@ jobs:
         with:
           api-level: 36
           arch: x86_64
-          target: google_apis
+          target: default # AOSP: no Google apps, services or keyboard on screen
           profile: pixel_7
           disable-animations: true
           script: bash scripts/screenshots.sh "$RUNNER_TEMP/app.apk"
