@@ -2,7 +2,8 @@
  * Talking to relays (NIP-01). One connection per relay, opened only while something needs it and
  * the app is in front. Subscriptions are spread over the right relays, events are checked before
  * use, posts are sent and their answers collected, sign-in (NIP-42) is handled, and failing relays
- * rest for a while before being tried again. Relays that keep turning us away rest longer each
+ * rest for a while before being tried again. A relay may say whether it sent everything it has
+ * (NIP-67), which decides if asking for more is worthwhile. Relays that keep turning us away rest longer each
  * time, and that survives a restart; relays that refuse our posts outright aren't sent more for a
  * while.
  */
@@ -30,6 +31,31 @@ import org.json.JSONArray
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
+/** What a relay said, with its end of stored events, about whether there are more (NIP-67). */
+enum class Completeness {
+    /** Everything matching was sent: asking for older events would find nothing. */
+    FINISHED,
+    /** The relay holds more than it sent. */
+    MORE,
+}
+
+/**
+ * The NIP-67 hint in an EOSE message, or null when there's none Zino knows, which proves nothing
+ * either way. If a relay contradicts itself, asking again is the harmless reading.
+ */
+internal fun completeness(eose: JSONArray): Completeness? {
+    val hints = eose.optJSONArray(2) ?: return null
+    val words = (0 until hints.length()).map { hints.optString(it) }
+    return when {
+        "more" in words -> Completeness.MORE
+        "finish" in words -> Completeness.FINISHED
+        else -> null
+    }
+}
+
+/** How one request to one relay ended: whether it answered, and its hint if it gave one (NIP-67). */
+class Page(val answered: Boolean, val hint: Completeness?)
+
 /**
  * A request for events from some relays. Events arrive through [onEvent] and each relay reports
  * through [onDone] when it has sent what it had.
@@ -41,6 +67,8 @@ class Subscription internal constructor(
     internal val onEvent: (Event, String) -> Unit,
     /** Called per relay: true for end of stored events, false when the relay failed or refused. */
     internal val onDone: (String, Boolean) -> Unit,
+    /** Called just before [onDone] when a relay says whether it sent everything asked for (NIP-67). */
+    internal val onHint: (String, Completeness) -> Unit = { _, _ -> },
 ) {
     internal val request: String by lazy { requestFor(filters) }
 
@@ -137,9 +165,10 @@ class RelayPool(
         urls: Set<String>,
         filters: List<Filter>,
         onDone: (String, Boolean) -> Unit = { _, _ -> },
+        onHint: (String, Completeness) -> Unit = { _, _ -> },
         onEvent: (Event, String) -> Unit,
     ): Subscription {
-        val sub = Subscription("s${nextId.incrementAndGet()}", urls, filters, onEvent, onDone)
+        val sub = Subscription("s${nextId.incrementAndGet()}", urls, filters, onEvent, onDone, onHint)
         urls.forEach { relay(it).add(sub) }
         return sub
     }
@@ -203,6 +232,43 @@ class RelayPool(
         withTimeoutOrNull(timeoutMs) { done.await() }
         close(sub)
         return synchronized(remaining) { answered.toSet() }
+    }
+
+    /** Asks one relay once for stored events, and says how it ended, with its NIP-67 hint. */
+    suspend fun page(url: String, filter: Filter, timeoutMs: Long = 8_000, onEvent: (Event, String) -> Unit): Page {
+        val done = CompletableDeferred<Page>()
+        val hint = java.util.concurrent.atomic.AtomicReference<Completeness?>()
+        val sub = subscribe(
+            setOf(url),
+            listOf(filter),
+            onDone = { _, ok -> done.complete(Page(ok, hint.get())) },
+            onHint = { _, said -> hint.set(said) },
+            onEvent = onEvent,
+        )
+        return try {
+            withTimeoutOrNull(timeoutMs) { done.await() } ?: Page(false, null)
+        } finally {
+            close(sub)
+        }
+    }
+
+    /**
+     * Fetches everything matching [filter] from [until] back, page by page, for when a relay sent
+     * only part of what it has: many cap an answer whatever was asked. Stops once the relay says
+     * that's all (NIP-67), or, for relays that don't say, when a page brings nothing older.
+     */
+    suspend fun older(url: String, filter: Filter, until: Long, onEvent: (Event, String) -> Unit) {
+        var from = until
+        repeat(MAX_PAGES) {
+            val oldest = java.util.concurrent.atomic.AtomicLong(from)
+            val next = Filter(filter.ids, filter.authors, filter.kinds, filter.tags, filter.since, from, filter.limit, filter.search)
+            val page = page(url, next) { event, relay ->
+                oldest.accumulateAndGet(event.createdAt) { a, b -> minOf(a, b) }
+                onEvent(event, relay)
+            }
+            if (!page.answered || page.hint == Completeness.FINISHED || oldest.get() >= from) return
+            from = oldest.get()
+        }
     }
 
     /**
@@ -936,12 +1002,20 @@ class RelayPool(
                     val item = synchronized(lock) { counts.remove(msg.optString(1)) } ?: return
                     item.second(msg.optJSONObject(2)?.optLong("count"))
                 }
-                "EOSE" -> synchronized(lock) {
-                    subs[msg.optString(1)]?.also {
-                        caughtUp[it.id] = maxOf(caughtUp[it.id] ?: 0, System.currentTimeMillis() / 1000)
-                        caughtUpHere += it.id
-                    }
-                }?.onDone?.invoke(url, true)
+                "EOSE" -> {
+                    // After a reconnect only newer events are asked for, so a hint then is about
+                    // those alone and says nothing about the request as it was made.
+                    var whole = false
+                    val sub = synchronized(lock) {
+                        subs[msg.optString(1)]?.also {
+                            whole = it.id !in caughtUp
+                            caughtUp[it.id] = maxOf(caughtUp[it.id] ?: 0, System.currentTimeMillis() / 1000)
+                            caughtUpHere += it.id
+                        }
+                    } ?: return
+                    if (whole) completeness(msg)?.let { sub.onHint(url, it) }
+                    sub.onDone(url, true)
+                }
                 "OK" -> ok(msg.optString(1), msg.optBoolean(2), msg.optString(3))
                 "CLOSED" -> {
                     val id = msg.optString(1)
@@ -1084,6 +1158,8 @@ class RelayPool(
         const val RATE_LIMIT_PAUSE_MS = 300_000L
         const val REFUSED_MS = 30 * 60 * 1000L
         const val MIN_REDIAL_MS = 3_000L
+        // Enough for thousands of events from a relay with a low cap, without following a broken one forever.
+        const val MAX_PAGES = 20
         const val MAX_OPEN_SUBS = 12
         const val REQ_SPACING_MS = 120L
     }

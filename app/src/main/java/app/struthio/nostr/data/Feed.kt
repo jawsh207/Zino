@@ -13,6 +13,7 @@ import app.struthio.nostr.core.addressOf
 import app.struthio.nostr.core.nowSeconds
 import app.struthio.nostr.core.threadRef
 import app.struthio.nostr.core.values
+import app.struthio.nostr.net.Completeness
 import app.struthio.nostr.net.Subscription
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -62,6 +63,9 @@ class Feed(private val core: Core, private val source: FeedSource) {
     private var started = false
     private var coverage: Map<String, Set<String>> = emptyMap()
     private var moreRunning = false
+
+    /** Requests a relay said it has nothing older for (NIP-67), as the relay and the authors asked about. */
+    private val exhausted = java.util.concurrent.ConcurrentHashMap.newKeySet<Pair<String, List<String>>>()
 
     /** Notes and polls, picture and video posts, articles, and boosts of them. */
     private val kinds = Kind.POSTS + Kind.REPOST +
@@ -190,6 +194,7 @@ class Feed(private val core: Core, private val source: FeedSource) {
             is FeedSource.Topics -> (core.readRelays() + Core.DEFAULT_RELAYS).associateWith { emptySet() }
             else -> feedRelays().associateWith { emptySet() }
         }
+        exhausted.clear()
         val waiting = java.util.concurrent.atomic.AtomicInteger(0)
         for ((relay, authors) in coverage) {
             if ((source == FeedSource.Following || source is FeedSource.People) && authors.isEmpty()) continue
@@ -200,6 +205,8 @@ class Feed(private val core: Core, private val source: FeedSource) {
                     setOf(relay),
                     listOf(filterFor(group, newest?.minus(3600))),
                     onDone = { _, _ -> waiting.decrementAndGet() },
+                    // Only a request without a start time covers everything the relay has.
+                    onHint = { url, hint -> if (newest == null && hint == Completeness.FINISHED) exhausted += url to group.orEmpty() },
                     onEvent = ::receive,
                 )
                 subs += sub
@@ -286,7 +293,8 @@ class Feed(private val core: Core, private val source: FeedSource) {
 
     /**
      * Older posts from before [oldest]: from the database, and from relays when it has few. The
-     * relays are asked all at once, so one slow relay doesn't hold up the rest.
+     * relays are asked all at once, so one slow relay doesn't hold up the rest, and one that said it
+     * has nothing older (NIP-67) isn't asked again until the feed is refreshed.
      */
     private suspend fun loadOlder(oldest: Long) {
         val cached = cached(oldest)
@@ -297,7 +305,14 @@ class Feed(private val core: Core, private val source: FeedSource) {
             for ((relay, authors) in coverage) {
                 if ((source == FeedSource.Following || source is FeedSource.People) && authors.isEmpty()) continue
                 val groups = if (authors.isEmpty()) listOf(null) else authors.chunked(Core.MAX_AUTHORS)
-                groups.forEach { group -> launch { core.pool.query(setOf(relay), listOf(filterFor(group, null, oldest)), 5000, ::receive) } }
+                for (group in groups) {
+                    val key = relay to group.orEmpty()
+                    if (key in exhausted) continue
+                    launch {
+                        val page = core.pool.page(relay, filterFor(group, null, oldest), 5000, ::receive)
+                        if (page.hint == Completeness.FINISHED) exhausted += key
+                    }
+                }
             }
         }
         flush()
