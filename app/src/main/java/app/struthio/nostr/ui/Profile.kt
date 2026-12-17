@@ -1,5 +1,5 @@
 /*
- * People: profile screens with banner, picture, about text, status and tabs for posts, replies,
+ * People: profile screens with banner, picture, about text, status, payment addresses and tabs for posts, replies,
  * boosts and a gallery; lists of who someone follows or who follows them; and search for people,
  * posts, hashtags and Nostr links.
  */
@@ -62,6 +62,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.MusicNote
 import app.struthio.nostr.core.Identity
+import app.struthio.nostr.core.PaymentTarget
 import app.struthio.nostr.core.Status
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -183,6 +184,7 @@ fun ProfileScreen(pubkey: String) {
     var editingStatus by remember { mutableStateOf(false) }
     var addingToList by remember { mutableStateOf(false) }
     val identities by produceState(emptyList<Identity>(), pubkey) { value = core.identitiesOf(pubkey) }
+    val payments by produceState(emptyList<PaymentTarget>(), pubkey) { value = core.paymentTargetsOf(pubkey) }
     var tab by rememberSaveable(pubkey) { mutableStateOf(ProfileTab.POSTS) }
     val lightning = lightningLabel(profile?.lud16, profile?.lud06)
 
@@ -251,6 +253,9 @@ fun ProfileScreen(pubkey: String) {
                     }
                 }
                 if (identities.isNotEmpty()) LinkedAccounts(pubkey, identities)
+                // The lightning address has its own line above, with zaps.
+                payments.filterNot { it.type == "lightning" && it.address.equals(lightning, ignoreCase = true) }
+                    .takeIf { it.isNotEmpty() }?.let { PaymentTargets(it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton({ nav.push(Screen.People(pubkey, followers = false)) }) {
                         Text(str(R.string.x_following, followingList?.size?.toLong()?.let(::compact) ?: "–"))
@@ -547,6 +552,51 @@ private fun LinkedAccounts(pubkey: String, identities: List<Identity>) {
                 },
             )
         }
+    }
+}
+
+/**
+ * NIP-A3: other ways to pay this person. Tapping one shows the whole address before anything opens,
+ * so it can be checked or copied.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PaymentTargets(targets: List<PaymentTarget>) {
+    val context = LocalContext.current
+    val nav = LocalNav.current
+    var chosen by remember { mutableStateOf<PaymentTarget?>(null) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        targets.forEach { target ->
+            AssistChip(onClick = { chosen = target }, label = { Text(target.label, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+        }
+    }
+    chosen?.let { target ->
+        AlertDialog(
+            onDismissRequest = { chosen = null },
+            title = { Text(target.label) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(target.address, style = MaterialTheme.typography.bodyLarge)
+                    Text(str(R.string.payment_address_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                target.link?.let { link ->
+                    TextButton({
+                        chosen = null
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                            .onFailure { nav.say(str(R.string.no_app_can_open_this)) }
+                    }) { Text(str(R.string.open)) }
+                }
+            },
+            dismissButton = {
+                TextButton({
+                    chosen = null
+                    context.copy(target.address)
+                    nav.say(str(R.string.copied))
+                }) { Text(str(R.string.copy)) }
+            },
+        )
     }
 }
 

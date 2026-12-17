@@ -461,6 +461,13 @@
     <string name="view_picture">View picture</string>
     <!-- Spoken by screen readers for tapping a profile banner. -->
     <string name="view_banner">View banner</string>
+    <!-- Payment addresses on profiles. -->
+    <string name="payment_addresses">Payment addresses</string>
+    <string name="add_a_payment_address">Add a payment address</string>
+    <string name="address_or_username">Address or username</string>
+    <string name="remove_x_address">Remove %1$s address</string>
+    <string name="payment_addresses_are_public">Anyone can see these, and payments to a public address can often be traced to you. Never enter a private key or recovery phrase.</string>
+    <string name="payment_address_note">Listed by this person. Zino can\'t check that it\'s right, so compare it before you pay.</string>
     <!-- Muted words, hashtags and threads screen, and the post menu's thread items. -->
     <string name="muted_words_hashtags_and_threads">Muted words, hashtags and threads</string>
     <string name="muted_words_summary">What you\'ve chosen not to see</string>

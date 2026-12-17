@@ -59,6 +59,9 @@ object Kind {
     /** NIP-39 linked accounts. */
     const val IDENTITIES = 10011
 
+    /** NIP-A3 payment addresses. */
+    const val PAYMENT_TARGETS = 10133
+
     /** NIP-62 request to vanish. */
     const val VANISH = 62
 
