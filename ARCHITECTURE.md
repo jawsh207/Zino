@@ -120,6 +120,8 @@ Pictures in a post show as a grid (`ImageGrid` in `ui/Note.kt`): one on its own,
 
 Kinds Zino doesn't draw itself (anything outside `Kind.DRAWN`) show their `alt` description and an "Open in another app" button (NIP-89). Its sheet offers an app on the phone, through the `nostr:` link and Android's chooser with Zino left out, and the web apps that announce they handle that kind (kind 31990), those recommended by people you follow (kind 31989) first. `core/Handlers.kt` reads and ranks them; they're asked fresh each time, not stored.
 
+**Comment counts** are the replies under a post at any depth, as its thread shows them (`Store.stats`): replies hidden by a mute aren't counted, nor are likes and boosts from muted people, and the counts are worked out again when a mute changes. Some apps name only the post they answer, not the one that started the thread. `Store.thread` follows those replies down, and `Core.loadThread` follows them up to find the start. `threadOrder` in `core/Protocols.kt` puts every reply somewhere, even when what it answers is hidden or hasn't arrived.
+
 Payment addresses (NIP-A3, kind 10133) show as chips on a profile, read by `core/Payments.kt`. Tapping one shows the whole address, to copy or open in another app; Zino doesn't pay them itself. Yours are edited with the rest of your profile, and only what you added or removed changes on the newest copy from your relays.
 
 The screens that draw posts are `ui/Note.kt` (every post card), `ui/Thread.kt` (a post and its replies), `ui/Article.kt`, `ui/Poll.kt`, `ui/Invoice.kt`, `ui/Embed.kt` and `ui/Viewer.kt`.

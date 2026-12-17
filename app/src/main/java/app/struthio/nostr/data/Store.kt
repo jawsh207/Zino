@@ -410,9 +410,17 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         arrayOf(pubkey, until.toString(), limit.toString()),
     )
 
-    /** A thread: its root and replies. An article or editable video is also found by its address. */
+    /**
+     * A thread: its root and replies. An article or editable video is also found by its address.
+     * Replies to replies are followed too, as some apps name only the post they answer and not the
+     * one that started the thread.
+     */
     fun thread(root: String, address: String? = null): List<Event> = events(
-        "SELECT $COLUMNS FROM events WHERE (id=? OR root=? OR root=?) AND kind IN ($THREAD_KINDS) ORDER BY created_at",
+        """WITH RECURSIVE found(id) AS (
+             SELECT id FROM events WHERE id=? OR root=? OR root=?
+             UNION SELECT r.id FROM found f JOIN refs r ON r.value=f.id AND r.name='e'
+               JOIN events e ON e.id=r.id AND e.kind IN ($REPLY_KINDS))
+           SELECT $COLUMNS FROM events WHERE id IN (SELECT id FROM found) AND kind IN ($THREAD_KINDS) ORDER BY created_at""",
         arrayOf(root, root, address ?: root),
     )
 
@@ -471,10 +479,21 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         return out
     }
 
-    /** Counts for each of these posts, from what is stored. */
-    fun stats(ids: List<String>, me: String?): Map<String, Stats> {
+    /**
+     * Counts for each of these posts, from what is stored, leaving out [muted] people. Comments are
+     * all the replies under a post, as its thread shows them, without those [hidden] says aren't
+     * shown; it's given the post's id and the reply.
+     */
+    fun stats(
+        ids: List<String>,
+        me: String?,
+        muted: Set<String> = emptySet(),
+        hidden: (String, Event) -> Boolean = { _, _ -> false },
+    ): Map<String, Stats> {
         if (ids.isEmpty()) return emptyMap()
         val marks = ids.joinToString(",") { "?" }
+        // Written into the query, as it can hold more people than a query takes arguments. Only keys get in.
+        val unmuted = muted.filter(Hex::isKey).let { if (it.isEmpty()) "" else it.joinToString("','", " AND e.pubkey NOT IN ('", "')") }
         val who = me ?: ""
         val out = HashMap<String, Stats>()
         ids.forEach { out[it] = Stats() }
@@ -482,6 +501,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
             """SELECT r.value, r.name, e.kind, COUNT(DISTINCT e.pubkey), MAX(e.pubkey=?)
                FROM refs r JOIN events e ON e.id=r.id
                WHERE r.value IN ($marks) AND r.name IN ('e','q') AND NOT (e.kind=7 AND e.content='-')
+               AND NOT (r.name='e' AND e.kind IN ($REPLY_KINDS))$unmuted
                GROUP BY r.value, r.name, e.kind""",
             arrayOf(who) + ids,
         ).use {
@@ -495,15 +515,16 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
                     it.getInt(2) == Kind.REACTION -> s.copy(reactions = s.reactions + count, mineReacted = s.mineReacted || mine)
                     it.getInt(2) == Kind.REPOST || it.getInt(2) == Kind.GENERIC_REPOST ->
                         s.copy(boosts = s.boosts + count, mineBoosted = s.mineBoosted || mine)
-                    else -> s.copy(comments = s.comments + count)
+                    else -> s
                 }
             }
         }
+        comments(ids, hidden).forEach { (id, count) -> out[id] = out.getValue(id).copy(comments = count) }
         val glyphs = HashMap<String, HashMap<String, Int>>()
         readableDatabase.rawQuery(
             """SELECT r.value, e.content, COUNT(DISTINCT e.pubkey), MAX(e.pubkey=?), MIN(e.tags)
                FROM refs r JOIN events e ON e.id=r.id
-               WHERE r.value IN ($marks) AND r.name='e' AND e.kind=7 GROUP BY r.value, e.content""",
+               WHERE r.value IN ($marks) AND r.name='e' AND e.kind=7$unmuted GROUP BY r.value, e.content""",
             arrayOf(who) + ids,
         ).use {
             while (it.moveToNext()) {
@@ -532,6 +553,33 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
             }
         }
         return out
+    }
+
+    /** How many replies each of these posts has under it, at any depth, without those [hidden]. */
+    private fun comments(ids: List<String>, hidden: (String, Event) -> Boolean): Map<String, Int> {
+        // Comments on an article or editable video may name only its address.
+        val posts = ids.associateWithTo(HashMap()) { it }
+        readableDatabase.rawQuery(
+            "SELECT id, kind, pubkey, d FROM events WHERE id IN (${ids.joinToString(",") { "?" }}) AND kind BETWEEN 30000 AND 39999",
+            ids.toTypedArray(),
+        ).use { while (it.moveToNext()) posts["${it.getInt(1)}:${it.getString(2)}:${it.getString(3).orEmpty()}"] = it.getString(0) }
+        val found = HashMap<String, HashSet<String>>()
+        readableDatabase.rawQuery(
+            """WITH RECURSIVE under(top, id) AS (
+                 SELECT r.value, r.id FROM refs r JOIN events e ON e.id=r.id AND e.kind IN ($REPLY_KINDS)
+                   WHERE r.name='e' AND r.value IN (${posts.keys.joinToString(",") { "?" }})
+                 UNION SELECT u.top, r.id FROM under u JOIN refs r ON r.value=u.id AND r.name='e'
+                   JOIN events e ON e.id=r.id AND e.kind IN ($REPLY_KINDS))
+               SELECT ${COLUMNS.split(", ").joinToString(", ") { "e.$it" }}, u.top FROM under u JOIN events e ON e.id=u.id""",
+            posts.keys.toTypedArray(),
+        ).use {
+            while (it.moveToNext()) {
+                val post = posts.getValue(it.getString(7))
+                val reply = it.event()
+                if (reply.id != post && !hidden(post, reply)) found.getOrPut(post) { HashSet() } += reply.id
+            }
+        }
+        return found.mapValues { it.value.size }
     }
 
     /** Zap recipients whose LNURL provider key is unknown or a week old (NIP-57 Appendix F). */
@@ -880,6 +928,8 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         const val POST_KINDS = "1,6,20,21,22,1068,1222,9802,30023,34235,34236"
         /** A profile's posts: everything above, plus their comments and boosts of anything. */
         const val AUTHOR_KINDS = "$POST_KINDS,16,1111,1244"
+        /** Kinds that answer a post: notes, comments and voice replies. */
+        const val REPLY_KINDS = "1,1111,1244"
         const val THREAD_KINDS = "1,20,21,22,1068,1111,1222,1244,9802,30023,34235,34236"
 
         val NOTIFYING = setOf(Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY, Kind.HIGHLIGHT, Kind.REPOST, Kind.GENERIC_REPOST, Kind.REACTION, Kind.ZAP_RECEIPT)

@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import app.struthio.nostr.core.Event
 import app.struthio.nostr.core.Kind
 import app.struthio.nostr.core.addressOf
+import app.struthio.nostr.core.threadOrder
 import app.struthio.nostr.core.threadRef
 import app.struthio.nostr.data.FeedSource
 import app.struthio.nostr.data.Upload
@@ -62,25 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import app.struthio.nostr.core.nowSeconds
 import app.struthio.nostr.core.summarizeInvoices
 import kotlinx.coroutines.launch
-
-/** Replies in reading order, each under its parent, with depth capped so text stays wide. */
-private fun ordered(all: List<Event>, rootId: String): List<Pair<Event, Int>> {
-    val byParent = all.filter { it.id != rootId }.groupBy { threadRef(it).parent ?: rootId }
-    val known = all.map { it.id }.toSet()
-    val out = ArrayList<Pair<Event, Int>>()
-    /** Adds the replies under [id], and theirs, in order. */
-    fun walk(id: String, depth: Int) {
-        byParent[id].orEmpty().forEach {
-            out += it to depth
-            walk(it.id, depth + 1)
-        }
-    }
-    all.firstOrNull { it.id == rootId }?.let { out += it to 0 }
-    walk(rootId, 1)
-    // Replies whose parent has not arrived still deserve a place.
-    byParent.filterKeys { it != rootId && it !in known }.values.flatten().forEach { out += it to 1 }
-    return out
-}
 
 /** Who a comment answers. Tapping it goes to that comment. */
 @Composable
@@ -152,7 +134,7 @@ fun ThreadScreen(screen: Screen.Thread) {
                 !(it.pubkey in core.muted.value || core.mutedContent(it) || (!asked && core.mutedThread(it)))
         }
     }
-    val notes = remember(shown, rootId) { rootId?.let { ordered(shown, it) }.orEmpty() }
+    val notes = remember(shown, rootId) { rootId?.let { threadOrder(shown, it) }.orEmpty() }
     val draft = remember { NoteDraft() }
     var sending by remember { mutableStateOf(false) }
     val attached = remember { mutableStateListOf<Upload>() }

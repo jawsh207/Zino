@@ -96,6 +96,55 @@ class StoreTest {
     }
 
     @Test
+    fun commentsCountEveryReplyTheThreadShows() {
+        val note = event(alice, Kind.NOTE, 100, "hello")
+        val reply = event(bob, Kind.NOTE, 110, "hi", listOf(listOf("e", note.id, "", "root")))
+        val again = event(bob, Kind.NOTE, 120, "hi again", listOf(listOf("e", note.id, "", "root")))
+        // Names only what it answers, as some apps do, so its root isn't the thread's.
+        val misplaced = event(bob, Kind.NOTE, 130, "me too", listOf(listOf("e", reply.id, "", "reply")))
+        val under = event(alice, Kind.NOTE, 140, "ok", listOf(listOf("e", misplaced.id, "", "root")))
+        insert(note, reply, again, misplaced, under)
+        assertEquals(listOf(note, reply, again, misplaced, under).map { it.id }, store.thread(note.id).map { it.id })
+        val stats = store.stats(listOf(note.id, reply.id, again.id), null)
+        assertEquals(4, stats.getValue(note.id).comments)
+        assertEquals(2, stats.getValue(reply.id).comments)
+        assertEquals(0, stats.getValue(again.id).comments)
+        assertEquals(3, store.stats(listOf(note.id), null) { _, e -> e.id == again.id }.getValue(note.id).comments)
+    }
+
+    @Test
+    fun mutedPeopleAreNotCounted() {
+        val note = event(alice, Kind.NOTE, 100, "hello")
+        insert(note, event(bob, Kind.REACTION, 120, "+", listOf(listOf("e", note.id))), event(bob, Kind.REPOST, 130, "", listOf(listOf("e", note.id))))
+        val stats = store.stats(listOf(note.id), null, setOf(bob.pubkey, "not a key')")).getValue(note.id)
+        assertEquals(0, stats.reactions)
+        assertEquals(0, stats.boosts)
+        assertTrue(stats.top.isEmpty())
+    }
+
+    @Test
+    fun commentsNamingOnlyAnArticlesAddressAreCounted() {
+        val article = event(alice, Kind.ARTICLE, 100, "text", listOf(listOf("d", "a")))
+        val address = "${Kind.ARTICLE}:${alice.pubkey}:a"
+        insert(
+            article,
+            event(bob, Kind.COMMENT, 110, "by address", listOf(listOf("A", address), listOf("a", address))),
+            event(bob, Kind.COMMENT, 120, "by both", listOf(listOf("E", article.id), listOf("A", address), listOf("e", article.id), listOf("a", address))),
+        )
+        assertEquals(2, store.stats(listOf(article.id), null).getValue(article.id).comments)
+        assertEquals(3, store.thread(article.id, address).size)
+    }
+
+    @Test
+    fun repliesUnderAPostThatHasNotArrivedAreCounted() {
+        val x = "1".repeat(64)
+        val y = event(bob, Kind.NOTE, 110, "y", listOf(listOf("e", x, "", "root")))
+        val z = event(bob, Kind.NOTE, 120, "z", listOf(listOf("e", x, "", "root"), listOf("e", y.id, "", "reply")))
+        insert(y, z)
+        assertEquals(2, store.stats(listOf(x), null).getValue(x).comments)
+    }
+
+    @Test
     fun repliesAndReactionsNotifyThePersonTagged() {
         val note = event(alice, Kind.NOTE, 100, "hello")
         insert(note, event(bob, Kind.REACTION, 120, "+", listOf(listOf("e", note.id), listOf("p", alice.pubkey))))
