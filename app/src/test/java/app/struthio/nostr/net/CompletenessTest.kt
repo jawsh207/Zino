@@ -62,7 +62,7 @@ class CompletenessTest {
     fun olderPostsAreFetchedUntilTheRelaySaysThatIsAll() = runBlocking {
         val relay = capped(hints = true)
         val found = ConcurrentHashMap.newKeySet<String>()
-        pool.older(relay.url, filter, 500) { event, _ -> found += event.id }
+        assertTrue(pool.older(relay.url, filter, 500) { event, _ -> found += event.id })
         assertEquals(posts.map { it.id }.toSet(), found.toSet())
         // 500 and 400, 400 and 300, 300 and 200, then 200 and 100, which finishes.
         assertEquals(4, relay.requests.get())
@@ -73,9 +73,16 @@ class CompletenessTest {
     fun aRelayWithoutHintsIsAskedUntilNothingOlderComes() = runBlocking {
         val relay = capped(hints = false)
         val found = ConcurrentHashMap.newKeySet<String>()
-        pool.older(relay.url, filter, 500) { event, _ -> found += event.id }
+        assertTrue(pool.older(relay.url, filter, 500) { event, _ -> found += event.id })
         assertEquals(posts.map { it.id }.toSet(), found.toSet())
         assertEquals(5, relay.requests.get())
+        relay.close()
+    }
+
+    @Test
+    fun stoppingPartwayIsNotTheEnd() = runBlocking {
+        val relay = FakeRelay { message, send, _ -> send("""["CLOSED","${message.getString(1)}","error: busy"]""") }
+        assertFalse(pool.older(relay.url, filter, 500) { _, _ -> })
         relay.close()
     }
 
