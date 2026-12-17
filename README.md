@@ -73,6 +73,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | 62 | Asking relays to erase everything you've posted |
 | 65 | Relay lists and the outbox model |
 | 66 | What relay monitors report about a relay, on its details screen, and relays they suggest adding |
+| 67 | Asking relays for more only when they may have it, and fetching every message from relays that send them in parts |
 | 68 | Picture posts |
 | 71 | Video posts, normal and short |
 | 77 | Negentropy: catching up on messages and notifications by comparing lists with relays |

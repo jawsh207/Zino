@@ -92,6 +92,7 @@ import app.struthio.nostr.core.trustedNetwork
 import app.struthio.nostr.core.value
 import app.struthio.nostr.core.values
 import app.struthio.nostr.core.zapSplits
+import app.struthio.nostr.net.Completeness
 import app.struthio.nostr.net.Bech32Lnurl
 import app.struthio.nostr.net.AppLog
 import app.struthio.nostr.widget.Widgets
@@ -1073,16 +1074,33 @@ class Core(
         }
     }
 
-    /** Subscribes to gift wraps for [pubkey] on [relays], from [since] on. */
+    /**
+     * Subscribes to gift wraps for [pubkey] on [relays], from [since] on. A relay that doesn't say it
+     * sent them all (NIP-67) is asked for older ones too, as many stop at a few hundred.
+     */
     private fun subscribeDms(pubkey: String, relays: Set<String>, since: Long?) {
         val found = ConcurrentHashMap<String, AtomicInteger>()
+        val oldest = ConcurrentHashMap<String, Long>()
+        val complete = ConcurrentHashMap.newKeySet<String>()
+        val filter = Filter(kinds = listOf(Kind.GIFT_WRAP), tags = mapOf("p" to listOf(pubkey)), since = since)
         sessionSubs += pool.subscribe(
             relays,
-            listOf(Filter(kinds = listOf(Kind.GIFT_WRAP), tags = mapOf("p" to listOf(pubkey)), since = since)),
+            listOf(filter),
             // Counted per check: a reconnect asks again, and its count starts over.
-            onDone = { url, ok -> if (ok) AppLog.add("$url inbox checked: ${found.remove(url)?.get() ?: 0} messages") },
+            onDone = { url, ok ->
+                if (ok) {
+                    AppLog.add("$url inbox checked: ${found.remove(url)?.get() ?: 0} messages")
+                    // Once per relay: a reconnect sends only what's new.
+                    val from = oldest[url]
+                    if (complete.add(url) && from != null) {
+                        scope.launch { pool.older(url, filter, from) { wrap, _ -> scope.launch { receiveWrap(wrap) } } }
+                    }
+                }
+            },
+            onHint = { url, hint -> if (hint == Completeness.FINISHED) complete += url },
             onEvent = { wrap, url ->
                 found.getOrPut(url) { AtomicInteger() }.incrementAndGet()
+                oldest.merge(url, wrap.createdAt) { a, b -> minOf(a, b) }
                 scope.launch { receiveWrap(wrap) }
             },
         )
