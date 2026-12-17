@@ -11,6 +11,18 @@ adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 sleep 8
 adb exec-out screencap -p > smoke/01-onboarding.png
 
+# Closes the keyboard, which covers the buttons below. The Escape key no longer does on newer Android.
+hide_keyboard() {
+  adb shell dumpsys input_method | grep -q "mInputShown=true" && adb shell input keyevent KEYCODE_BACK
+  sleep 1
+}
+
+# Stops here if signing in didn't work, as everything after would only show the welcome screen.
+signed_in() {
+  adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -q "Already have a key" || return 0
+  echo "::error::Zino didn't sign in."; exit 1
+}
+
 tap_text() {
   adb exec-out uiautomator dump /dev/tty > smoke/ui.xml 2>/dev/null
   python3 - "$1" <<'PY'
@@ -49,10 +61,11 @@ adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
 tap_text "nsec, ncryptsec, or npub to browse read-only"
 adb shell input text "$NPUB"
 sleep 1
-adb shell input keyevent 111
+hide_keyboard
 sleep 1
 tap_text "Sign in"
 sleep 26
+signed_in
 adb exec-out screencap -p > smoke/02-following.png
 # Read down the feed and wait: posts that arrive above should show the "new posts" pill.
 W=$(adb shell wm size | tail -1 | sed 's/.*: //' | tr -d '\r' | cut -dx -f1)
@@ -119,7 +132,7 @@ sleep 1
 adb shell input text "jb55@jb55.com"
 sleep 7
 adb exec-out screencap -p > smoke/06-messages.png
-adb shell input keyevent 111
+hide_keyboard
 sleep 1
 adb shell input keyevent 4
 sleep 1
