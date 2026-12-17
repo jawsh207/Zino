@@ -207,6 +207,9 @@ class Core(
     /** Muted hashtags (NIP-51 `t`), lowercase and without the #. */
     val mutedTags = MutableStateFlow<Set<String>>(emptySet())
 
+    /** Muted threads (NIP-51 `e`), by the id of the post each was muted at. */
+    val mutedThreads = MutableStateFlow<Set<String>>(emptySet())
+
     // The muted words as one pattern, rebuilt when the list changes.
     @Volatile private var wordPattern: Pair<Set<String>, Regex?> = emptySet<String>() to null
     val myRelays = MutableStateFlow(RelayList(DEFAULT_RELAYS, DEFAULT_RELAYS))
@@ -391,11 +394,12 @@ class Core(
         follows.value = set
     }
 
-    /** Takes up a new mute list, including its private entries: people, words and hashtags. */
-    private suspend fun applyMutes(e: Event) {
+    /** Takes up a new mute list, including its private entries: people, words, hashtags and threads. */
+    internal suspend fun applyMutes(e: Event) {
         val set = HashSet(e.tags.values("p"))
         val words = HashSet(e.tags.values("word").map { it.trim().lowercase() })
         val tags = HashSet(e.tags.values("t").map { it.trim().removePrefix("#").lowercase() })
+        val threads = HashSet(e.tags.values("e"))
         val me = signer.value
         if (me != null && e.content.isNotBlank() && !e.content.contains("?iv=")) {
             runCatching {
@@ -406,6 +410,7 @@ class Core(
                         "p" -> set += tag.optString(1)
                         "word" -> words += tag.optString(1).trim().lowercase()
                         "t" -> tags += tag.optString(1).trim().removePrefix("#").lowercase()
+                        "e" -> threads += tag.optString(1)
                     }
                 }
             }
@@ -413,6 +418,7 @@ class Core(
         muted.value = set
         mutedWords.value = words.filter(String::isNotEmpty).toSet()
         mutedTags.value = tags.filter(String::isNotEmpty).toSet()
+        mutedThreads.value = threads.filter(Hex::isKey).toSet()
     }
 
     /**
@@ -430,15 +436,32 @@ class Core(
         return regex?.containsMatchIn(e.content) == true
     }
 
-    /** True if a post is hidden: by a muted person, word or hashtag. */
-    fun hides(e: Event): Boolean = e.pubkey in muted.value || mutedContent(e)
+    /**
+     * The muted threads this post belongs to: itself if it was muted, and any its tags name as a
+     * reply, comment, boost, reaction or zap (NIP-10, NIP-22). Replies name the post that started
+     * their thread, so muting that post covers them all. A post that only mentions a muted one, in
+     * the older `mention` form, isn't part of its thread.
+     */
+    fun mutedThreadsOf(e: Event): Set<String> {
+        val threads = mutedThreads.value
+        if (threads.isEmpty()) return emptySet()
+        val named = e.tags.filter { it.size >= 2 && (it[0] == "e" || it[0] == "E") && it.getOrNull(3) != "mention" }
+        return (named.map { it[1] } + e.id).filter { it in threads }.toSet()
+    }
+
+    /** True if a post belongs to a muted thread. */
+    fun mutedThread(e: Event): Boolean = mutedThreadsOf(e).isNotEmpty()
+
+    /** True if a post is hidden: by a muted person, word, hashtag or thread. */
+    fun hides(e: Event): Boolean = e.pubkey in muted.value || mutedContent(e) || mutedThread(e)
 
     /** Your notifications, newest first, without anything muted. */
-    fun visibleAlerts(me: String, limit: Int): List<Alert> = store.alerts(me, muted.value, limit).filterNot { mutedContent(it.event) }
+    fun visibleAlerts(me: String, limit: Int): List<Alert> = store.alerts(me, muted.value, limit).filterNot { mutedContent(it.event) || mutedThread(it.event) }
 
     /**
      * Adds or removes a muted word or hashtag ([name] is "word" or "t") on the newest mute list on
-     * your relays, keeping everything else on it, including private entries.
+     * your relays, keeping everything else on it. It's added publicly, and removed from both the
+     * public and the private part.
      */
     suspend fun setMutedTerm(name: String, value: String, mute: Boolean) {
         val term = value.trim().removePrefix(if (name == "t") "#" else "").lowercase()
@@ -446,8 +469,15 @@ class Core(
         val me = author()
         if (!latestFromRelays(me, Kind.MUTES)) throw UserError(str(R.string.could_not_reach_your_relays_try))
         val current = store.latest(me, Kind.MUTES)
-        val tags = current?.tags.orEmpty().filterNot { it.size >= 2 && it[0] == name && it[1].lowercase() == term }
-        publish(Draft(me, nowSeconds(), Kind.MUTES, if (mute) tags + listOf(listOf(name, term)) else tags, current?.content ?: ""))
+        // Compared the way applyMutes reads them, as other apps may write "#Art" or stray spaces.
+        val same = { value: String -> value.trim().removePrefix(if (name == "t") "#" else "").lowercase() == term }
+        if (mute) {
+            val tags = current?.tags.orEmpty().filterNot { it.size >= 2 && it[0] == name && same(it[1]) }
+            publish(Draft(me, nowSeconds(), Kind.MUTES, tags + listOf(listOf(name, term)), current?.content ?: ""))
+        } else if (current != null) {
+            val (tags, content) = withoutMutes(current, name, same)
+            publish(Draft(me, nowSeconds(), Kind.MUTES, tags, content))
+        }
         val flow = if (name == "t") mutedTags else mutedWords
         flow.value = if (mute) flow.value + term else flow.value - term
         changes.tryEmit(Unit)
@@ -931,6 +961,7 @@ class Core(
         muted.value = emptySet()
         mutedWords.value = emptySet()
         mutedTags.value = emptySet()
+        mutedThreads.value = emptySet()
         dmRelays.value = emptyList()
         myRelays.value = RelayList(DEFAULT_RELAYS, DEFAULT_RELAYS)
         withContext(Dispatchers.Main) {
@@ -1430,14 +1461,63 @@ class Core(
         Unit
     }
 
-    /** Mutes or unmutes someone, starting from the newest mute list on your relays. */
+    /**
+     * Mutes or unmutes someone, starting from the newest mute list on your relays. They're muted
+     * publicly, and unmuting takes them out of both the public and the private part.
+     */
     suspend fun setMuted(pubkey: String, mute: Boolean) {
         val me = author()
         if (!latestFromRelays(me, Kind.MUTES)) throw UserError(str(R.string.could_not_reach_your_relays_try))
         val current = store.latest(me, Kind.MUTES)
-        val tags = current?.tags.orEmpty().filterNot { it.size >= 2 && it[0] == "p" && it[1] == pubkey }
-        publish(Draft(me, nowSeconds(), Kind.MUTES, if (mute) tags + listOf(listOf("p", pubkey)) else tags, current?.content ?: ""))
+        if (mute) {
+            publish(Draft(me, nowSeconds(), Kind.MUTES, withEntry(current?.tags.orEmpty(), "p", pubkey, true), current?.content ?: ""))
+        } else if (current != null) {
+            val (tags, content) = withoutMutes(current, "p") { it == pubkey }
+            publish(Draft(me, nowSeconds(), Kind.MUTES, tags, content))
+        }
         muted.value = if (mute) muted.value + pubkey else muted.value - pubkey
+    }
+
+    /**
+     * Mutes the thread a post belongs to, at the post that started it, so every reply is covered
+     * (NIP-51 `e`). A comment that names its root only by address is muted by itself, as the mute
+     * list has no entry for addresses.
+     */
+    suspend fun muteThread(event: Event) = followsLock.withLock {
+        val me = author()
+        if (!latestFromRelays(me, Kind.MUTES)) throw UserError(str(R.string.could_not_reach_your_relays_try))
+        val current = store.latest(me, Kind.MUTES)
+        val root = threadRef(event).root?.takeIf(Hex::isKey) ?: event.id
+        publish(Draft(me, nowSeconds(), Kind.MUTES, withEntry(current?.tags.orEmpty(), "e", root, true), current?.content ?: ""))
+        mutedThreads.value += root
+        changes.tryEmit(Unit)
+    }
+
+    /** Unmutes threads, starting from the newest mute list on your relays. */
+    suspend fun unmuteThreads(ids: Set<String>) = followsLock.withLock {
+        val me = author()
+        if (!latestFromRelays(me, Kind.MUTES)) throw UserError(str(R.string.could_not_reach_your_relays_try))
+        store.latest(me, Kind.MUTES)?.let { current ->
+            val (tags, content) = withoutMutes(current, "e") { it in ids }
+            publish(Draft(me, nowSeconds(), Kind.MUTES, tags, content))
+        }
+        mutedThreads.value -= ids
+        changes.tryEmit(Unit)
+    }
+
+    /**
+     * A mute list's public tags and encrypted content without the entries named [name] whose value
+     * matches, taken out of both since other apps often mute privately. The content is only written
+     * again if it held one, and the old NIP-04 form ("?iv="), which Zino doesn't read, is left as it is.
+     */
+    internal suspend fun withoutMutes(list: Event, name: String, matches: (String) -> Boolean): Pair<Tags, String> {
+        val active = signer.value ?: throw UserError(str(R.string.sign_in_first))
+        val unwanted = { tag: List<String> -> tag.size >= 2 && tag[0] == name && matches(tag[1]) }
+        val tags = list.tags.filterNot(unwanted)
+        if (list.content.isBlank() || "?iv=" in list.content) return tags to list.content
+        val items = parseTags(org.json.JSONArray(active.nip44Decrypt(list.content, active.pubkey, background = false)))
+        if (items.none(unwanted)) return tags to list.content
+        return tags to active.nip44Encrypt(tagsToJson(items.filterNot(unwanted)), active.pubkey)
     }
 
     /** A NIP-65 relay list event: each relay marked read, write or both. */
