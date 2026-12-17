@@ -101,6 +101,28 @@ class CoreTest {
     }
 
     @Test
+    fun repliesHiddenByAMuteAreNotCounted() {
+        val note = { kind: Int, text: String, tags: List<List<String>> -> alice.signNow(Draft(alice.pubkey, nowSeconds(), kind, tags, text)) }
+        val post = note(Kind.NOTE, "closed testing", emptyList())
+        val under = listOf(listOf("e", post.id, "", "root"))
+        val spam = note(Kind.NOTE, "free crypto airdrop", under)
+        val reply = note(Kind.NOTE, "agreed", under)
+        val deeper = note(Kind.NOTE, "same", under + listOf(listOf("e", reply.id, "", "reply")))
+        core.store.insert(listOf(post, spam, reply, deeper).map { it to "wss://relay.example" })
+        val count = { core.countsOf(listOf(post.id)).getValue(post.id).comments }
+        assertEquals(3, count())
+        core.mutedWords.value = setOf("airdrop")
+        assertEquals(2, count())
+        // A muted reply goes with what's under it; muting the whole thread leaves what opening it shows.
+        core.mutedThreads.value = setOf(reply.id)
+        assertEquals(0, count())
+        core.mutedThreads.value = setOf(post.id)
+        assertEquals(2, count())
+        core.muted.value = setOf(alice.pubkey)
+        assertEquals(0, count())
+    }
+
+    @Test
     fun mutedThreadsHideTheirPostsAndReplies() = runBlocking {
         core.signer.value = bob
         val note = { kind: Int, tags: List<List<String>> ->

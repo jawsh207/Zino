@@ -118,6 +118,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -308,6 +311,13 @@ class Core(
             prefs.edit().putBoolean(key, true).apply()
         }
         scope.launch { ingestLoop() }
+        // Muting or unmuting changes which replies are shown, so the counts on screen follow.
+        scope.launch {
+            combine(muted, mutedWords, mutedTags, mutedThreads) { _, _, _, _ -> }.drop(1).collectLatest {
+                delay(200)
+                refreshStats(withContext(Dispatchers.Main) { stats.keys.toList() })
+            }
+        }
         scope.launch {
             // Besides network changes, a slow retry while the app is open catches relays coming back.
             while (true) {
@@ -459,6 +469,19 @@ class Core(
 
     /** True if a post is hidden: by a muted person, word, hashtag or thread. */
     fun hides(e: Event): Boolean = e.pubkey in muted.value || mutedContent(e) || mutedThread(e)
+
+    /**
+     * True if a reply isn't counted under the post [top], because its thread doesn't show it: by a
+     * muted person, with a muted word or hashtag, or under a muted reply. Muting the whole thread
+     * doesn't count, as opening it still shows the replies.
+     */
+    private fun uncounted(top: String, e: Event): Boolean {
+        if (e.pubkey in muted.value || mutedContent(e)) return true
+        return (mutedThreadsOf(e) - setOfNotNull(top, threadRef(e).root)).isNotEmpty()
+    }
+
+    /** Like, reply, boost and zap counts for these posts, without anything muted. */
+    internal fun countsOf(ids: List<String>): Map<String, Stats> = store.stats(ids, me, muted.value, ::uncounted)
 
     /** Your notifications, newest first, without anything muted. */
     fun visibleAlerts(me: String, limit: Int): List<Alert> = store.alerts(me, muted.value, limit).filterNot { mutedContent(it.event) || mutedThread(it.event) }
@@ -686,7 +709,7 @@ class Core(
     /** Reloads like, reply, boost and zap counts for these posts from the database. */
     private fun refreshStats(ids: List<String>) {
         ids.chunked(200).forEach { chunk ->
-            val fresh = store.stats(chunk, me)
+            val fresh = countsOf(chunk)
             main.post { stats.putAll(fresh) }
         }
     }
@@ -1909,16 +1932,24 @@ class Core(
         found
     }
 
-    /** The thread a note belongs to: its root, then everything replying to it. */
+    /**
+     * The thread a note belongs to: its root, then everything replying to it. Some apps name the post
+     * they answer as the root, so a root that is itself a reply is followed up to where it started.
+     */
     suspend fun loadThread(event: Event): String = withContext(Dispatchers.IO) {
-        val ref = threadRef(event)
-        // A comment naming its root only by address: find that article or video first.
-        val rootEvent = when {
-            ref.root == null -> event
-            ref.root.count { it == ':' } >= 2 -> fetchAddress(ref.root)
-            else -> fetchEvent(ref.root, author = ref.rootAuthor)
+        var rootEvent: Event? = event
+        var root = event.id
+        val seen = hashSetOf(event.id)
+        while (true) {
+            val ref = rootEvent?.let(::threadRef) ?: break
+            val next = ref.root ?: break
+            // A comment naming its root only by address: find that article or video first.
+            val found = if (next.count { it == ':' } >= 2) fetchAddress(next) else fetchEvent(next, author = ref.rootAuthor)
+            val id = found?.id ?: next
+            if (!seen.add(id) || seen.size > MAX_CLIMB) break
+            rootEvent = found
+            root = id
         }
-        val root = rootEvent?.id ?: ref.root ?: event.id
         val address = rootEvent?.takeIf { Kind.isAddressable(it.kind) }?.let(::addressOf)
         val relays = readRelays() + DEFAULT_RELAYS + relaysOf(event.pubkey)?.write.orEmpty() + relaysOf(event.pubkey)?.read.orEmpty()
         pool.query(
@@ -2857,6 +2888,8 @@ class Core(
 
         /** How long a failed event is reused for retries; after that a retry is a new post. */
         private const val RETRY_SAME_EVENT_S = 60 * 60L
+        /** How many roots that are themselves replies to follow up before settling for the last one. */
+        private const val MAX_CLIMB = 10
         /** Saved setting: the messaging relays whose whole history has been read. */
         private const val DM_HISTORY = "dm_history"
         /** How long after the last settings change they're saved to relays. */

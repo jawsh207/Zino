@@ -41,6 +41,30 @@ fun threadRef(event: Event): ThreadRef {
     return ThreadRef(eTags.first()[1], eTags.last()[1])
 }
 
+/**
+ * A thread in reading order: each reply under what it answers, with how deep it sits. Every event
+ * given is in the result once, so nothing that's counted goes missing: a reply to something that
+ * hasn't arrived, or is hidden, starts at the first level with its own replies under it.
+ */
+fun threadOrder(all: List<Event>, rootId: String): List<Pair<Event, Int>> {
+    val known = all.mapTo(HashSet()) { it.id }
+    val byParent = all.filter { it.id != rootId }.groupBy { threadRef(it).parent ?: rootId }
+    val placed = HashSet<String>()
+    val out = ArrayList<Pair<Event, Int>>()
+    /** Adds an event, then the replies under it, in order. */
+    fun place(event: Event, depth: Int) {
+        if (!placed.add(event.id)) return
+        out += event to depth
+        byParent[event.id].orEmpty().forEach { place(it, depth + 1) }
+    }
+    all.firstOrNull { it.id == rootId }?.let { place(it, 0) }
+    byParent[rootId].orEmpty().forEach { place(it, 1) }
+    all.filter { threadRef(it).parent !in known }.forEach { place(it, 1) }
+    // Only replies that claim to answer each other are left.
+    all.forEach { place(it, 1) }
+    return out
+}
+
 /** Tags for a reply: NIP-10 (and NIP-14's subject) under a kind 1 note, NIP-22 for anything else. */
 fun replyTags(parent: Event, hint: String): Pair<Int, Tags> {
     val tags = ArrayList<List<String>>()
