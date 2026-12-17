@@ -6,7 +6,7 @@ APK=app/build/outputs/apk/release/app-x86_64-release.apk
 PKG=app.struthio.nostr
 NOTE=$(cat smoke/note.txt)
 SIZE=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); W=${SIZE%x*}; H=${SIZE#*x}; echo "screen $W x $H"
-adb install -r "$APK"
+adb install -r "$APK" || { echo "::error::Could not install the APK."; exit 1; }
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
 adb logcat -c
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
