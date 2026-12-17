@@ -32,6 +32,9 @@ import app.struthio.nostr.core.Hex
 import app.struthio.nostr.core.parseIdentities
 import app.struthio.nostr.core.parseStatus
 import app.struthio.nostr.core.Identity
+import app.struthio.nostr.core.PaymentTarget
+import app.struthio.nostr.core.parsePaymentTargets
+import app.struthio.nostr.core.withPaymentTargets
 import app.struthio.nostr.core.Status
 import app.struthio.nostr.core.addressOf
 import app.struthio.nostr.core.KeyBackup
@@ -1387,16 +1390,24 @@ class Core(
     }
 
     /** NIP-39: the accounts elsewhere someone has linked to their key. */
-    suspend fun identitiesOf(pubkey: String): List<Identity> = withContext(Dispatchers.IO) {
-        var newest: Event? = store.latest(pubkey, Kind.IDENTITIES)
+    suspend fun identitiesOf(pubkey: String): List<Identity> =
+        newestOf(pubkey, Kind.IDENTITIES)?.let(::parseIdentities).orEmpty()
+
+    /** NIP-A3: the addresses someone says they can be paid at. */
+    suspend fun paymentTargetsOf(pubkey: String): List<PaymentTarget> =
+        newestOf(pubkey, Kind.PAYMENT_TARGETS)?.let(::parsePaymentTargets).orEmpty()
+
+    /** Someone's newest event of a replaceable kind, stored here or on the relays likely to have it. */
+    private suspend fun newestOf(pubkey: String, kind: Int): Event? = withContext(Dispatchers.IO) {
+        var newest: Event? = store.latest(pubkey, kind)
         pool.query(
             (relaysOf(pubkey)?.write.orEmpty() + lookupRelays() + DEFAULT_RELAYS).take(8).toSet(),
-            listOf(Filter(authors = listOf(pubkey), kinds = listOf(Kind.IDENTITIES), limit = 1)),
+            listOf(Filter(authors = listOf(pubkey), kinds = listOf(kind), limit = 1)),
         ) { e, relay ->
             ingest(e, relay)
             synchronized(this@Core) { if ((newest?.createdAt ?: 0) < e.createdAt) newest = e }
         }
-        newest?.let(::parseIdentities).orEmpty()
+        newest
     }
 
     /**
@@ -1442,6 +1453,18 @@ class Core(
         // Any tags this version of Zino doesn't know are kept.
         val others = store.latest(pubkey, Kind.IDENTITIES)?.tags.orEmpty().filter { it.firstOrNull() != "i" }
         publish(Draft(pubkey, nowSeconds(), Kind.IDENTITIES, others + list.map { it.tag() }, ""))
+    }
+
+    /**
+     * Changes your payment addresses (NIP-A3, kind 10133), starting from the newest copy on your
+     * relays. Only what was [added] or [removed] changes, so an address missing from the screen
+     * because it couldn't be loaded isn't lost.
+     */
+    suspend fun changePaymentTargets(added: List<PaymentTarget>, removed: List<PaymentTarget>) {
+        val pubkey = author()
+        if (!latestFromRelays(pubkey, Kind.PAYMENT_TARGETS)) throw UserError(str(R.string.could_not_reach_your_relays_try))
+        val current = store.latest(pubkey, Kind.PAYMENT_TARGETS)
+        publish(Draft(pubkey, nowSeconds(), Kind.PAYMENT_TARGETS, withPaymentTargets(current?.tags.orEmpty(), added, removed), current?.content ?: ""))
     }
 
     /** Replaceable lists are edited from the newest copy on the network, never from a stale one. */

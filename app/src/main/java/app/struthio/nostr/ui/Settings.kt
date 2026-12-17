@@ -21,6 +21,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.mutableStateListOf
 import app.struthio.nostr.core.Identity
+import app.struthio.nostr.core.PaymentTarget
+import app.struthio.nostr.core.paymentTarget
 import app.struthio.nostr.core.gistId
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -468,8 +470,8 @@ private fun MediaServersDialog(onClose: () -> Unit) {
 }
 
 /**
- * Editing your profile: names, about, picture, banner, website, Nostr address, lightning address
- * and status.
+ * Editing your profile: names, about, picture, banner, website, Nostr address, lightning address,
+ * status, linked accounts and payment addresses.
  */
 @Composable
 fun EditProfileScreen() {
@@ -487,12 +489,15 @@ fun EditProfileScreen() {
     var nip05 by remember { mutableStateOf(current.optString("nip05")) }
     var lud16 by remember { mutableStateOf(current.optString("lud16")) }
     var saving by remember { mutableStateOf(false) }
-    // NIP-38 status and NIP-39 linked accounts live in their own events, loaded from the network.
+    // NIP-38 status, NIP-39 linked accounts and NIP-A3 payment addresses live in their own events, loaded from the network.
     val loadedStatus by produceState<String?>(null) { value = core.statusesOf(me).firstOrNull { !it.music }?.text.orEmpty() }
     val loadedIdentities by produceState<List<Identity>?>(null) { value = core.identitiesOf(me) }
     var status by remember(loadedStatus) { mutableStateOf(loadedStatus.orEmpty()) }
     val identities = remember(loadedIdentities) { mutableStateListOf<Identity>().apply { addAll(loadedIdentities.orEmpty()) } }
     var addingAccount by remember { mutableStateOf(false) }
+    val loadedPayments by produceState<List<PaymentTarget>?>(null) { value = core.paymentTargetsOf(me) }
+    val payments = remember(loadedPayments) { mutableStateListOf<PaymentTarget>().apply { addAll(loadedPayments.orEmpty()) } }
+    var addingPayment by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         BackBar(str(R.string.edit_profile))
@@ -540,6 +545,21 @@ fun EditProfileScreen() {
                     }
                     OutlinedButton({ addingAccount = true }) { Text(str(R.string.link_an_account)) }
                 }
+                Text(str(R.string.payment_addresses), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                if (loadedPayments == null) {
+                    Text(str(R.string.loading), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    payments.forEach { target ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(target.label, style = MaterialTheme.typography.bodyMedium)
+                                Text(target.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton({ payments.remove(target) }) { Icon(Icons.Rounded.Close, str(R.string.remove_x_address, target.label)) }
+                        }
+                    }
+                    OutlinedButton({ addingPayment = true }) { Text(str(R.string.add_a_payment_address)) }
+                }
                 Button(
                     onClick = {
                         saving = true
@@ -553,6 +573,10 @@ fun EditProfileScreen() {
                                 )
                                 if (loadedStatus != null && status.trim() != loadedStatus) core.setStatus(status)
                                 if (loadedIdentities != null && identities.toList() != loadedIdentities) core.setIdentities(identities.toList())
+                                val before = loadedPayments.orEmpty()
+                                if (loadedPayments != null && payments.toSet() != before.toSet()) {
+                                    core.changePaymentTargets(added = payments - before.toSet(), removed = before - payments.toSet())
+                                }
                                 nav.say(str(R.string.profile_saved))
                                 nav.pop()
                             } finally {
@@ -565,6 +589,53 @@ fun EditProfileScreen() {
         }
     }
     if (addingAccount) LinkAccountDialog(Nip19.npub(me), { identities += it }) { addingAccount = false }
+    if (addingPayment) PaymentAddressDialog({ if (it !in payments) payments += it }) { addingPayment = false }
+}
+
+/** Adds a NIP-A3 payment address: what kind it is, and the address or username. */
+@Composable
+private fun PaymentAddressDialog(onAdd: (PaymentTarget) -> Unit, onDismiss: () -> Unit) {
+    var type by remember { mutableStateOf("bitcoin") }
+    var address by remember { mutableStateOf("") }
+    var choosing by remember { mutableStateOf(false) }
+    val target = paymentTarget(listOf("payto", type, address))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(str(R.string.add_a_payment_address)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box {
+                    OutlinedButton({ choosing = true }, Modifier.fillMaxWidth()) { Text(PaymentTarget.TYPES[type] ?: type) }
+                    DropdownMenu(choosing, { choosing = false }) {
+                        PaymentTarget.TYPES.forEach { (key, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                type = key
+                                choosing = false
+                            })
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    address,
+                    { address = it },
+                    label = { Text(str(R.string.address_or_username)) },
+                    isError = address.isNotBlank() && target == null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(str(R.string.payment_addresses_are_public), style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                {
+                    target?.let(onAdd)
+                    onDismiss()
+                },
+                enabled = target != null,
+            ) { Text(str(R.string.add)) }
+        },
+        dismissButton = { TextButton(onDismiss) { Text(str(R.string.cancel)) } },
+    )
 }
 
 /**

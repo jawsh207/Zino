@@ -26,6 +26,7 @@ Taken on an emulator by the Screenshots workflow (`.github/workflows/screenshots
 - A follows-of-follows filter for Global and Trending
 - Several accounts on one phone, each kept separate, switched from Settings, with notifications for all of them
 - Muted words, hashtags and threads
+- Payment addresses on profiles, like Bitcoin or PayPal
 - Highlights, subjects on notes and named group chats; share a passage from your browser to Zino to highlight it
 - Your unfinished note and your settings follow your account to other devices, encrypted to yourself
 - Kinds Zino doesn't show can be opened in another app
@@ -83,6 +84,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | 89 | Opening kinds Zino doesn't show in another app, the ones people you follow recommend first |
 | 92 | Media attachments, with blurred previews while pictures load |
 | A0 | Voice messages: playing them in feeds and threads, and recording your own |
+| A3 | Payment addresses on profiles, opened in another app or copied |
 | B7 | Blossom uploads and media server lists |
 
 Not used on purpose: NIP-04, NIP-06, NIP-08, NIP-26, NIP-96 and relay lists inside kind 3.
