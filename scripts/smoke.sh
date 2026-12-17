@@ -5,7 +5,7 @@ mkdir -p smoke
 APK=app/build/outputs/apk/release/app-x86_64-release.apk
 PKG=app.struthio.nostr
 
-adb install -r "$APK"
+adb install -r "$APK" || { echo "::error::Could not install the APK."; exit 1; }
 adb logcat -c
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 sleep 8

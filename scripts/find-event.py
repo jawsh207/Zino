@@ -81,6 +81,8 @@ def usable(e, kind):
         return any(t and t[0] == "title" for t in tags) and len(e["content"]) > 400
     if kind == 10011:
         return any(t and t[0] == "i" and len(t) >= 3 for t in tags)
+    if kind == 10133:
+        return any(t and t[0] == "payto" and len(t) >= 3 for t in tags)
     if kind == 0:
         try:
             p = json.loads(e["content"])
@@ -97,7 +99,7 @@ async def main():
         if not events:
             continue
         e = events[0]
-        if kind in (0, 10011):
+        if kind in (0, 10011, 10133):
             print(bech32("npub", bytes.fromhex(e["pubkey"])))
         elif 30000 <= kind < 40000:
             d = next((t[1] for t in e["tags"] if t and t[0] == "d" and len(t) > 1), "")

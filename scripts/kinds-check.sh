@@ -4,7 +4,7 @@ set -u
 mkdir -p smoke
 APK=app/build/outputs/apk/release/app-x86_64-release.apk
 PKG=app.struthio.nostr
-adb install -r "$APK"
+adb install -r "$APK" || { echo "::error::Could not install the APK."; exit 1; }
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
 SIZE=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); W=${SIZE%x*}; H=${SIZE#*x}
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
@@ -17,13 +17,15 @@ find_tap() {
 import re,subprocess,sys
 xml=open('smoke/ui.xml',errors='ignore').read()
 for node in re.findall(r'<node [^>]*>',xml):
-    if re.search(r'(text|content-desc)="[^"]*'+re.escape(sys.argv[1]), node):
+    # A name in quotes must match all of the text; anything else may be part of it.
+    want=sys.argv[1]
+    if (want.strip('"') in re.findall(r'(?:text|content-desc)="([^"]*)"', node)) if want.startswith('"') else re.search(r'(text|content-desc)="[^"]*'+re.escape(want), node):
         a,b,c,d=map(int,re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',node).groups())
         subprocess.run(['adb','shell','input','tap',str((a+c)//2),str((b+d)//2)]); print('tapped',sys.argv[1]); sys.exit(0)
 sys.exit(1)
 PY
     then sleep 2; return 0; fi
-    adb shell input swipe $((W/2)) $((H*75/100)) $((W/2)) $((H*35/100)) 600; sleep 2
+    [ "$i" = "${2:-0}" ] || { adb shell input swipe $((W/2)) $((H*75/100)) $((W/2)) $((H*35/100)) 600; sleep 2; }
   done
   echo "not found: $1"; return 1
 }
@@ -39,7 +41,7 @@ adb shell input keyevent 111; sleep 1
 find_tap "Sign in"; sleep 15
 
 n=1
-for kind in 0 20 21 22 30023 10011; do
+for kind in 0 20 21 22 30023 10011 10133; do
   ref=$(cat smoke/kind-$kind.txt 2>/dev/null)
   [ -z "$ref" ] && { echo "no event for kind $kind"; continue; }
   adb shell am start -a android.intent.action.VIEW -d "nostr:$ref" >/dev/null
@@ -62,6 +64,20 @@ for name in ('profile-top','profile-scrolled'):
 PY
     adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -o 'text="[^"]*"\|content-desc="[^"]*"' | grep -v '=""' | cut -c1-80 | head -30 | sed 's/^/profile: /'
   fi
+  if [ "$kind" = 20 ]; then
+    # The post menu, with muting its thread. Only looked at: this account is read-only.
+    find_tap '"More"'
+    adb exec-out screencap -p > smoke/k$n-kind$kind-menu.png
+    adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -o 'text="[^"]*"' | grep -v '=""' | sed 's/^/menu: /'
+    adb shell input keyevent 4; sleep 2
+  fi
+  if [ "$kind" = 10133 ]; then
+    # The first payment address, shown in full. Nothing is opened.
+    for way in Bitcoin Lightning Monero PayPal Ethereum "Cash App" Litecoin Solana; do find_tap "\"$way\"" && break; done
+    adb exec-out screencap -p > smoke/k$n-kind$kind-address.png
+    adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -o 'text="[^"]*"' | grep -v '=""' | sed 's/^/payment: /'
+    adb shell input keyevent 4; sleep 2
+  fi
   if [ "$kind" = 30023 ]; then
     adb shell input swipe $((W/2)) $((H*75/100)) $((W/2)) $((H*25/100)) 600; sleep 2
     adb exec-out screencap -p > smoke/k$n-kind$kind-more.png
@@ -69,8 +85,7 @@ PY
   adb shell input keyevent 4; sleep 2
   n=$((n+1))
 done
-PID=$(adb shell pidof $PKG)
-adb logcat -d --pid=$PID | grep -E "AndroidRuntime|FATAL" | head -20
+CRASH=$(adb logcat -d -b crash | grep -A 12 "Process: $PKG" | head -40)
 python3 - <<'PY'
 import base64,glob,io
 from PIL import Image
@@ -82,3 +97,4 @@ out=io.BytesIO(); sheet.save(out,'JPEG',quality=60)
 data=base64.b64encode(out.getvalue()).decode()
 for i in range(0,len(data),3000): print('SHEET:'+data[i:i+3000])
 PY
+[ -z "$CRASH" ] || { echo "$CRASH"; echo "::error::Zino crashed."; exit 1; }

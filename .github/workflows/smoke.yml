@@ -1,6 +1,6 @@
 name: Device smoke test
 
-# Run by hand only: this creates a real account and publishes it to public relays.
+# Run by hand. Signs in read-only with a public npub and walks through the app. Nothing is published.
 on:
   workflow_dispatch:
 
@@ -29,7 +29,7 @@ jobs:
       - name: Run on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 36
           target: google_apis
           arch: x86_64
           disable-animations: true
