@@ -99,4 +99,52 @@ class CoreTest {
         core.mutedWords.value = emptySet()
         assertFalse(core.mutedContent(note("I love art", emptyList())))
     }
+
+    @Test
+    fun mutedThreadsHideTheirPostsAndReplies() = runBlocking {
+        core.signer.value = bob
+        val note = { kind: Int, tags: List<List<String>> ->
+            alice.signNow(Draft(alice.pubkey, nowSeconds(), kind, tags, "hello"))
+        }
+        val open = note(Kind.NOTE, listOf(listOf("t", "one")))
+        val hidden = note(Kind.NOTE, listOf(listOf("t", "two")))
+        val other = "a".repeat(64)
+        // One thread muted publicly, the other in the list's private part.
+        val private = bob.nip44Encrypt("""[["e","${hidden.id}"]]""", bob.pubkey)
+        core.applyMutes(bob.signNow(Draft(bob.pubkey, nowSeconds(), Kind.MUTES, listOf(listOf("e", open.id)), private)))
+        assertEquals(setOf(open.id, hidden.id), core.mutedThreads.value)
+        assertTrue(core.hides(open))
+        assertTrue(core.hides(hidden))
+        // A reply deep in the thread names the first post as its root.
+        assertTrue(core.hides(note(Kind.NOTE, listOf(listOf("e", open.id, "", "root"), listOf("e", other, "", "reply")))))
+        assertTrue(core.hides(note(Kind.COMMENT, listOf(listOf("E", hidden.id), listOf("e", other)))))
+        assertTrue(core.hides(note(Kind.REACTION, listOf(listOf("e", open.id)))))
+        // Other threads, and posts that only mention or quote a muted one, stay.
+        assertFalse(core.hides(note(Kind.NOTE, listOf(listOf("e", other, "", "root")))))
+        assertFalse(core.hides(note(Kind.NOTE, listOf(listOf("e", open.id, "", "mention")))))
+        assertFalse(core.hides(note(Kind.NOTE, listOf(listOf("q", open.id)))))
+        // Unmuting elsewhere, with a newer list, brings them back.
+        core.applyMutes(bob.signNow(Draft(bob.pubkey, nowSeconds(), Kind.MUTES, emptyList(), "")))
+        assertFalse(core.hides(open))
+    }
+
+    @Test
+    fun unmutingTakesAnEntryOutOfBothPartsAndKeepsTheRest() = runBlocking {
+        core.signer.value = bob
+        val gone = "a".repeat(64)
+        val kept = "b".repeat(64)
+        val private = bob.nip44Encrypt("""[["e","$gone"],["word","spoiler"],["p","$kept"],["e","$kept"]]""", bob.pubkey)
+        val list = bob.signNow(Draft(bob.pubkey, nowSeconds(), Kind.MUTES, listOf(listOf("e", gone), listOf("p", alice.pubkey)), private))
+        val (tags, content) = core.withoutMutes(list, "e") { it == gone }
+        assertEquals(listOf(listOf("p", alice.pubkey)), tags)
+        assertEquals("""[["word","spoiler"],["p","$kept"],["e","$kept"]]""", bob.nip44Decrypt(content, bob.pubkey))
+        // Someone muted only privately; a thread with the same value isn't touched.
+        val (people, rest) = core.withoutMutes(list, "p") { it == kept }
+        assertEquals(list.tags, people)
+        assertEquals("""[["e","$gone"],["word","spoiler"],["e","$kept"]]""", bob.nip44Decrypt(rest, bob.pubkey))
+        val words = core.withoutMutes(list, "word") { it == "spoiler" }.second
+        assertEquals("""[["e","$gone"],["p","$kept"],["e","$kept"]]""", bob.nip44Decrypt(words, bob.pubkey))
+        // Nothing to take out: the encrypted part isn't written again.
+        assertEquals(private, core.withoutMutes(list, "e") { it == "c".repeat(64) }.second)
+    }
 }

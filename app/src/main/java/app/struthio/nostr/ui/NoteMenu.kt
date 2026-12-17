@@ -1,5 +1,5 @@
 /*
- * The menu on each post (bookmark, copy link, highlight, delete, report), the sheets for
+ * The menu on each post (bookmark, copy link, highlight, mute its thread, delete, report), the sheets for
  * highlighting a passage of a post or of a web page shared from another app (NIP-84), and the
  * Bookmarks screen.
  */
@@ -162,8 +162,8 @@ fun PageHighlightSheet(shared: SharedPassage, onDismiss: () -> Unit) {
 }
 
 /**
- * The three-dot menu on a post: bookmark it, copy its link, highlight a passage (NIP-84), delete
- * your own (NIP-09), or report it (NIP-56).
+ * The three-dot menu on a post: bookmark it, copy its link, highlight a passage (NIP-84), mute or
+ * unmute its thread (NIP-51), delete your own (NIP-09), or report it (NIP-56).
  */
 @Composable
 fun NoteMenu(event: Event) {
@@ -176,6 +176,8 @@ fun NoteMenu(event: Event) {
     var deleting by remember { mutableStateOf(false) }
     var reporting by remember { mutableStateOf(false) }
     var highlighting by remember { mutableStateOf(false) }
+    val mutedThreads by core.mutedThreads.collectAsState()
+    val mutedHere = remember(event.id, mutedThreads) { core.mutedThreadsOf(event) }
     val mine = event.pubkey == core.me
     val saved = event.id in bookmarks
 
@@ -202,6 +204,13 @@ fun NoteMenu(event: Event) {
                     highlighting = true
                 })
             }
+            DropdownMenuItem(text = { Text(if (mutedHere.isEmpty()) str(R.string.mute_thread) else str(R.string.unmute_thread)) }, onClick = {
+                open = false
+                scope.act(nav) {
+                    if (mutedHere.isEmpty()) core.muteThread(event) else core.unmuteThreads(mutedHere)
+                    nav.say(if (mutedHere.isEmpty()) str(R.string.thread_muted) else str(R.string.thread_unmuted))
+                }
+            })
             if (mine) {
                 DropdownMenuItem(text = { Text(str(R.string.delete), color = MaterialTheme.colorScheme.error) }, onClick = {
                     open = false

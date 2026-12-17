@@ -25,7 +25,7 @@ Taken on an emulator by the Screenshots workflow (`.github/workflows/screenshots
 - Bookmarks, drafts, content warnings, @mentions, reporting, video and link previews
 - A follows-of-follows filter for Global and Trending
 - Several accounts on one phone, each kept separate, switched from Settings, with notifications for all of them
-- Muted words and hashtags
+- Muted words, hashtags and threads
 - Highlights, subjects on notes and named group chats; share a passage from your browser to Zino to highlight it
 - Your unfinished note and your settings follow your account to other devices, encrypted to yourself
 - Kinds Zino doesn't show can be opened in another app
@@ -66,7 +66,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | 47 | Nostr Wallet Connect, NIP-44 only |
 | 49 | Encrypted key backup |
 | 50 | Search |
-| 51 | Mute list (people, words and hashtags), bookmarks, search relays, follow sets, interest sets and followed hashtags as feeds |
+| 51 | Mute list (people, words, hashtags and threads), bookmarks, search relays, follow sets, interest sets and followed hashtags as feeds |
 | 55 | External signer apps |
 | 56 | Reports |
 | 57 | Zaps, including split tags and receipt validation |

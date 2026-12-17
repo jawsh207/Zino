@@ -76,9 +76,9 @@ class Feed(private val core: Core, private val source: FeedSource) {
     fun start() {
         if (started) return
         started = true
-        // Muting someone, a word or a hashtag takes their posts out of a list already showing.
+        // Muting someone, a word, a hashtag or a thread takes their posts out of a list already showing.
         muteJob = core.scope.launch {
-            combine(core.muted, core.mutedWords, core.mutedTags) { _, _, _ -> }.drop(1).collect {
+            combine(core.muted, core.mutedWords, core.mutedTags, core.mutedThreads) { _, _, _, _ -> }.drop(1).collect {
                 synchronized(byId) { byId.values.removeAll { core.hides(it) } }
                 flush()
             }

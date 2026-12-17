@@ -207,7 +207,7 @@ Message notifications never say who sent the message or what it says. Only messa
 
 ## Muting
 
-The mute list (NIP-51, kind 10000) can hold people (`p`), words (`word`) and hashtags (`t`), in public tags or in its encrypted private part. `Core.applyMutes` reads all three. `Core.hides` says whether a post is hidden: by a muted person, by a muted hashtag in its tags or text, or by a muted word. Words match whole words, ignoring case, so muting "art" doesn't hide "start". Feeds, Trending, threads (except the post you opened) and notifications all leave hidden posts out. `ui/Mutes.kt` adds and removes words and hashtags; changes go on the public part of the newest mute list from your relays, keeping everything else on it.
+The mute list (NIP-51, kind 10000) can hold people (`p`), words (`word`), hashtags (`t`) and threads (`e`), in public tags or in its encrypted private part. `Core.applyMutes` reads all four. `Core.hides` says whether a post is hidden: by a muted person, by a muted hashtag in its tags or text, by a muted word, or by a muted thread: the muted post itself and anything whose `e` or `E` tags name it, which covers every reply when the thread was muted at its first post. Words match whole words, ignoring case, so muting "art" doesn't hide "start". Feeds, Trending, threads (except the post you opened) and notifications all leave hidden posts out. Opening a muted thread, from a link for example, still shows its replies. A post's menu mutes or unmutes its thread, at the post that started it. `ui/Mutes.kt` adds and removes words and hashtags, and lists muted threads to open or unmute; new mutes go on the public part of the newest mute list from your relays, keeping everything else on it. Unmuting a person, word, hashtag or thread takes it out of both the public and the private part (`Core.withoutMutes`), since other apps often mute privately.
 
 ## Media
 
@@ -239,7 +239,7 @@ Some text still comes in English from places that can't use Android resources: w
 | Notifications | `ui/Alerts.kt` |
 | Relays and relay details | `ui/Relays.kt` |
 | Settings, accounts, profile editing, sign-in | `ui/Settings.kt` |
-| Muted words and hashtags | `ui/Mutes.kt` |
+| Muted words, hashtags and threads | `ui/Mutes.kt` |
 | Lists and their feeds | `ui/Lists.kt` |
 | QR scanning and codes | `ui/Qr.kt` |
 | Voice message player and recorder | `ui/Voice.kt` |

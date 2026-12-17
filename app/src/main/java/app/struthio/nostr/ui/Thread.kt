@@ -142,8 +142,16 @@ fun ThreadScreen(screen: Screen.Thread) {
             core.store.thread(id, core.store.event(id)?.takeIf { Kind.isAddressable(it.kind) }?.let(::addressOf))
         }.orEmpty()
     }
-    // Replies by muted people, or with muted words or hashtags, are left out; the post you opened stays.
-    val shown = remember(events, rootId, screen.id) { events.filter { it.id == rootId || it.id == screen.id || !core.hides(it) } }
+    // Replies by muted people, with muted words or hashtags, or under a muted reply are left out; the
+    // post you opened stays. Opening a thread that is itself muted shows its replies, since you asked for it.
+    val mutedThreads by core.mutedThreads.collectAsState()
+    val shown = remember(events, rootId, screen.id, mutedThreads) {
+        val asked = rootId in mutedThreads || screen.id in mutedThreads
+        events.filter {
+            it.id == rootId || it.id == screen.id ||
+                !(it.pubkey in core.muted.value || core.mutedContent(it) || (!asked && core.mutedThread(it)))
+        }
+    }
     val notes = remember(shown, rootId) { rootId?.let { ordered(shown, it) }.orEmpty() }
     val draft = remember { NoteDraft() }
     var sending by remember { mutableStateOf(false) }
