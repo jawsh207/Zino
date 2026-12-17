@@ -12,6 +12,18 @@ adb logcat -c
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 sleep 8
 
+# Closes the keyboard, which covers the buttons below. The Escape key no longer does on newer Android.
+hide_keyboard() {
+  adb shell dumpsys input_method | grep -q "mInputShown=true" && adb shell input keyevent KEYCODE_BACK
+  sleep 1
+}
+
+# Stops here if signing in didn't work, as everything after would only show the welcome screen.
+signed_in() {
+  adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -q "Already have a key" || return 0
+  echo "::error::Zino didn't sign in."; exit 1
+}
+
 find_tap() { # text or description, optional number of scrolls to look through
   for i in $(seq 0 "${2:-0}"); do
     adb exec-out uiautomator dump /dev/tty > smoke/ui.xml 2>/dev/null
@@ -32,8 +44,9 @@ PY
 
 find_tap "nsec, ncryptsec, or npub to browse read-only"
 adb shell input text npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6
-adb shell input keyevent 111; sleep 1
+hide_keyboard
 find_tap "Sign in"; sleep 15
+signed_in
 find_tap "Settings"
 find_tap "Embedded videos" 8
 adb exec-out screencap -p > smoke/e1-setting.png
