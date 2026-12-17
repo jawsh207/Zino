@@ -107,6 +107,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -302,7 +303,7 @@ class Core(
             if (prefs.getBoolean(key, false)) continue
             if (prefs.getString("bunker_remote", null) == null) {
                 store.forgetOpenedWraps()
-                prefs.edit().putLong("dm_since", 0L).apply()
+                prefs.edit().putLong("dm_since", 0L).remove(DM_HISTORY).apply()
             }
             prefs.edit().putBoolean(key, true).apply()
         }
@@ -1057,23 +1058,24 @@ class Core(
     /**
      * Listens on your messaging relays for private messages, from just before the last one already
      * read. Relays that can compare lists (NIP-77) send only the messages missing here; the rest
-     * send everything from that point, which repeats a few days of messages.
+     * send everything from that point, which repeats a few days of messages. A relay whose whole
+     * history hasn't been read yet, because the app closed partway through, is asked for all of it.
      */
     private fun startDmSubscription() {
         val pubkey = me ?: return
         val relays = dmRelays.value.toSet()
         if (relays.isEmpty()) return
         val since = prefs.getLong("dm_since", 0L).let { if (it == 0L) null else it - 3 * 86400 }
-        if (since == null) {
-            subscribeDms(pubkey, relays, null)
-            return
-        }
+        val unread = if (since == null) relays else relays - prefs.getStringSet(DM_HISTORY, null).orEmpty()
+        if (unread.isNotEmpty()) subscribeDms(pubkey, unread, null)
+        val known = relays - unread
+        if (since == null || known.isEmpty()) return
         scope.launch {
             val filter = Filter(kinds = listOf(Kind.GIFT_WRAP), tags = mapOf("p" to listOf(pubkey)), since = since)
-            val synced = compareAndFetch(relays, filter, store.wrapsSince(since), "inbox") { wrap, _ -> scope.launch { receiveWrap(wrap) } }
+            val synced = compareAndFetch(known, filter, store.wrapsSince(since), "inbox") { wrap, _ -> scope.launch { receiveWrap(wrap) } }
             // Compared relays are already up to date: from them, only what arrives from now on.
             if (synced.isNotEmpty()) subscribeDms(pubkey, synced, nowSeconds() - 60)
-            if (synced.size < relays.size) subscribeDms(pubkey, relays - synced, since)
+            if (synced.size < known.size) subscribeDms(pubkey, known - synced, since)
         }
     }
 
@@ -1084,7 +1086,9 @@ class Core(
     private fun subscribeDms(pubkey: String, relays: Set<String>, since: Long?) {
         val found = ConcurrentHashMap<String, AtomicInteger>()
         val oldest = ConcurrentHashMap<String, Long>()
-        val complete = ConcurrentHashMap.newKeySet<String>()
+        val finished = ConcurrentHashMap.newKeySet<String>()
+        val answered = ConcurrentHashMap.newKeySet<String>()
+        val opening = java.util.concurrent.ConcurrentLinkedQueue<Job>()
         val filter = Filter(kinds = listOf(Kind.GIFT_WRAP), tags = mapOf("p" to listOf(pubkey)), since = since)
         sessionSubs += pool.subscribe(
             relays,
@@ -1095,18 +1099,31 @@ class Core(
                     AppLog.add("$url inbox checked: ${found.remove(url)?.get() ?: 0} messages")
                     // Once per relay: a reconnect sends only what's new.
                     val from = oldest[url]
-                    if (complete.add(url) && from != null) {
-                        scope.launch { pool.older(url, filter, from) { wrap, _ -> scope.launch { receiveWrap(wrap) } } }
+                    if (answered.add(url) && from != null) scope.launch {
+                        val whole = url in finished || pool.older(url, filter, from) { wrap, _ -> opening += scope.launch { receiveWrap(wrap) } }
+                        if (whole && since == null) {
+                            opening.toList().joinAll()
+                            rememberDmHistory(pubkey, url)
+                        }
                     }
                 }
             },
-            onHint = { url, hint -> if (hint == Completeness.FINISHED) complete += url },
+            onHint = { url, hint -> if (hint == Completeness.FINISHED) finished += url },
             onEvent = { wrap, url ->
                 found.getOrPut(url) { AtomicInteger() }.incrementAndGet()
                 oldest.merge(url, wrap.createdAt) { a, b -> minOf(a, b) }
-                scope.launch { receiveWrap(wrap) }
+                val job = scope.launch { receiveWrap(wrap) }
+                if (url !in answered) opening += job
             },
         )
+    }
+
+    /**
+     * Notes that all of a relay's private messages have been read, unless the account changed
+     * meanwhile. A relay that sent nothing never gets here: some stay silent until signed in to.
+     */
+    private fun rememberDmHistory(pubkey: String, url: String) = synchronized(openedAt) {
+        if (pubkey == me) prefs.edit().putStringSet(DM_HISTORY, prefs.getStringSet(DM_HISTORY, null).orEmpty() + url).apply()
     }
 
     // Publishing
@@ -2840,6 +2857,8 @@ class Core(
 
         /** How long a failed event is reused for retries; after that a retry is a new post. */
         private const val RETRY_SAME_EVENT_S = 60 * 60L
+        /** Saved setting: the messaging relays whose whole history has been read. */
+        private const val DM_HISTORY = "dm_history"
         /** How long after the last settings change they're saved to relays. */
         private const val SETTINGS_DELAY_MS = 5_000L
         /** The `d` tag of the new-note draft: Zino keeps one, like the writing screen does. */

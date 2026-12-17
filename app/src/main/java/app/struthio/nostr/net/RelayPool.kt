@@ -256,8 +256,9 @@ class RelayPool(
      * Fetches everything matching [filter] from [until] back, page by page, for when a relay sent
      * only part of what it has: many cap an answer whatever was asked. Stops once the relay says
      * that's all (NIP-67), or, for relays that don't say, when a page brings nothing older.
+     * True when it got to the end, false when the relay stopped answering first.
      */
-    suspend fun older(url: String, filter: Filter, until: Long, onEvent: (Event, String) -> Unit) {
+    suspend fun older(url: String, filter: Filter, until: Long, onEvent: (Event, String) -> Unit): Boolean {
         var from = until
         repeat(MAX_PAGES) {
             val oldest = java.util.concurrent.atomic.AtomicLong(from)
@@ -266,9 +267,11 @@ class RelayPool(
                 oldest.accumulateAndGet(event.createdAt) { a, b -> minOf(a, b) }
                 onEvent(event, relay)
             }
-            if (!page.answered || page.hint == Completeness.FINISHED || oldest.get() >= from) return
+            if (!page.answered) return false
+            if (page.hint == Completeness.FINISHED || oldest.get() >= from) return true
             from = oldest.get()
         }
+        return true
     }
 
     /**
