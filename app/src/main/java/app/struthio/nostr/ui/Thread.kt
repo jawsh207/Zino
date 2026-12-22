@@ -8,6 +8,7 @@ import app.struthio.nostr.str
 import app.struthio.nostr.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -38,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -52,7 +54,7 @@ import app.struthio.nostr.core.Event
 import app.struthio.nostr.core.Invoice
 import app.struthio.nostr.core.withInvoice
 import app.struthio.nostr.core.Kind
-import app.struthio.nostr.core.addressOf
+import app.struthio.nostr.core.answers
 import app.struthio.nostr.core.threadOrder
 import app.struthio.nostr.core.threadRef
 import app.struthio.nostr.data.FeedSource
@@ -111,6 +113,26 @@ private fun ReplyTarget(note: Event, onClear: (() -> Unit)?) {
     }
 }
 
+/** Stands in for the post a reply answers while it's looked for, or when it couldn't be found. */
+@Composable
+private fun MissingPost(loading: Boolean, onRetry: () -> Unit) {
+    Surface(
+        Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                str(if (loading) R.string.loading_the_post_this_answers else R.string.couldn_t_load_the_post_this_answers),
+                Modifier.weight(1f).padding(vertical = 12.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!loading) TextButton(onRetry) { Text(str(R.string.retry)) }
+        }
+    }
+}
+
 /** A post with its replies, and a box to reply to it or to any reply. */
 @Composable
 fun ThreadScreen(screen: Screen.Thread) {
@@ -120,15 +142,21 @@ fun ThreadScreen(screen: Screen.Thread) {
     val focus by produceState<Event?>(core.store.event(screen.id), screen.id) {
         value = core.fetchEvent(screen.id, screen.relays, screen.author)
     }
-    val root by produceState<String?>(null, focus) {
-        focus?.let { value = core.loadThread(it) }
+    var root by remember(screen.id) { mutableStateOf<String?>(null) }
+    var loading by remember(screen.id) { mutableStateOf(true) }
+    var tries by remember(screen.id) { mutableIntStateOf(0) }
+    LaunchedEffect(focus, tries) {
+        focus?.let {
+            loading = true
+            root = core.loadThread(it)
+            // Long enough for what arrived to be stored and shown.
+            delay(500)
+            loading = false
+        }
     }
     val rootId = root ?: focus?.let { threadRef(it).root ?: it.id }
-    val events by liveQuery(emptyList<Event>(), rootId) {
-        rootId?.let { id ->
-            // Comments on an article or editable video may point at its address instead of its id.
-            core.store.thread(id, core.store.event(id)?.takeIf { Kind.isAddressable(it.kind) }?.let(::addressOf))
-        }.orEmpty()
+    val events by liveQuery(emptyList<Event>(), rootId, focus?.id) {
+        rootId?.let { core.storedThread(it, focus) }.orEmpty()
     }
     // Replies by muted people, with muted words or hashtags, or under a muted reply are left out; the
     // post you opened stays. Opening a thread that is itself muted shows its replies, since you asked for it.
@@ -154,12 +182,39 @@ fun ThreadScreen(screen: Screen.Thread) {
     val listState = rememberLazyListState()
     val field = remember { FocusRequester() }
     var placed by remember(screen.id) { mutableStateOf(false) }
-    // Opens at the note that was tapped. Anything loading above it afterwards doesn't move the view.
-    LaunchedEffect(rows) {
+    /** The row of the post an event answers, if it's here. */
+    fun answeredRow(event: Event): Int? =
+        threadRef(event).parent?.let { rows[it] } ?: list.indexOfFirst { answers(event, it.first) }.takeIf { it >= 0 }
+
+    val isReply = focus?.let { threadRef(it).parent } != null
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragged) { if (dragged) placed = true }
+    // Opens at the note that was tapped, with what it answers above it. That may still be loading, so
+    // it's waited for, unless you scroll first. Anything loading afterwards doesn't move the view.
+    LaunchedEffect(rows, loading) {
         val row = rows[screen.id]
-        if (!placed && row != null && notes.isNotEmpty()) {
-            placed = true
+        if (placed || row == null || notes.isEmpty()) return@LaunchedEffect
+        val answered = focus?.let(::answeredRow)
+        if (isReply && answered == null && loading) return@LaunchedEffect
+        if (answered == null) {
             if (row > 0) listState.scrollToItem(row)
+        } else {
+            listState.scrollToItem(answered)
+            // Under a long post, or one with many replies, the note would be off the screen: then it
+            // goes a third of the way down, with whatever is just above it showing.
+            val height = listState.layoutInfo.viewportEndOffset
+            val at = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == row }?.offset
+            if (at == null || at > height * 2 / 3) listState.scrollToItem(row, -height / 3)
+        }
+        placed = true
+    }
+    // The opened reply stands out until you've had time to find it. After that the only mark is on
+    // the post you're replying to.
+    var fresh by remember(screen.id) { mutableStateOf(true) }
+    LaunchedEffect(placed) {
+        if (placed) {
+            delay(3000)
+            fresh = false
         }
     }
 
@@ -176,12 +231,16 @@ fun ThreadScreen(screen: Screen.Thread) {
             ) {
                 itemsIndexed(list, key = { _, it -> it.first.id }) { index, (event, depth) ->
                     val parent = threadRef(event).parent
+                    val above = answeredRow(event)
+                    // Only the opened note says so: a gap elsewhere in the thread isn't what you came for.
+                    val missing = event.id == screen.id && parent != null && events.isNotEmpty() && events.none { answers(event, it) }
                     NoteCard(
                         event,
                         Modifier.padding(start = (minOf(depth, 3) * 12).dp),
                         detail = event.id == screen.id,
                         shape = segmentShape(index, list.size),
                         highlighted = event.id == target?.id,
+                        fresh = fresh && isReply && event.id == screen.id,
                         onReply = {
                             replyTo = it
                             field.requestFocus()
@@ -192,11 +251,12 @@ fun ThreadScreen(screen: Screen.Thread) {
                             replyTo = if (event.id == focus?.id) null else event
                             field.requestFocus()
                         },
-                        top = if (depth > 0 && parent != null) {
+                        top = if (missing || (depth > 0 && parent != null)) {
                             {
-                                ReplyLine(list.getOrNull(rows[parent] ?: -1)?.first?.pubkey ?: threadRef(event).parentAuthor) {
-                                    rows[parent]?.let { row -> scope.launch { listState.animateScrollToItem(row) } }
+                                ReplyLine(above?.let { list.getOrNull(it)?.first?.pubkey } ?: threadRef(event).parentAuthor) {
+                                    above?.let { row -> scope.launch { listState.animateScrollToItem(row) } }
                                 }
+                                if (missing) MissingPost(loading) { tries++ }
                             }
                         } else {
                             null

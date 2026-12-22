@@ -6,6 +6,7 @@ import app.struthio.nostr.core.Event
 import app.struthio.nostr.core.Keys
 import app.struthio.nostr.core.Kind
 import app.struthio.nostr.core.LocalSigner
+import app.struthio.nostr.core.answers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -133,6 +134,24 @@ class StoreTest {
         )
         assertEquals(2, store.stats(listOf(article.id), null).getValue(article.id).comments)
         assertEquals(3, store.thread(article.id, address).size)
+    }
+
+    @Test
+    fun aCommentOnAnAppListingShowsTheListing() {
+        val listing = event(alice, Kind.APP_LISTING, 200, "A launcher", listOf(listOf("d", "app.loom"), listOf("name", "Loom")))
+        val address = "${Kind.APP_LISTING}:${alice.pubkey}:app.loom"
+        // Names the version before the last edit, which relays no longer have.
+        val old = "1".repeat(64)
+        val comment = event(
+            bob, Kind.COMMENT, 110, "I need to check this out.",
+            listOf(listOf("E", old), listOf("A", address), listOf("e", old), listOf("a", address), listOf("p", alice.pubkey)),
+        )
+        insert(listing, comment)
+        assertEquals(listOf(listing.id), store.thread(listing.id, address).map { it.id })
+        assertTrue(answers(comment, listing))
+        assertEquals(listing.id, store.subject(comment)?.id)
+        val alert = store.alerts(alice.pubkey, emptySet(), 10).single()
+        assertEquals("Loom", alert.about)
     }
 
     @Test

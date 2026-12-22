@@ -290,6 +290,13 @@
     <string name="replies_boosts_reactions_and_zaps_show">Replies, boosts, reactions and zaps show up here.</string>
     <string name="reply">Reply</string>
     <string name="reply_to_the_opened_note_instead">Reply to the opened note instead</string>
+    <string name="x_replied_to_you">%1$s replied to you</string>
+    <string name="x_replied_in_your_thread">%1$s replied in your thread</string>
+    <string name="x_mentioned_you">%1$s mentioned you</string>
+    <string name="x_replied_or_mentioned_you">%1$s replied or mentioned you</string>
+    <string name="your_post_x">Your post: %1$s</string>
+    <string name="loading_the_post_this_answers">Loading the post this answers…</string>
+    <string name="couldn_t_load_the_post_this_answers">Couldn\'t load the post this answers.</string>
     <string name="replying_to_x">Replying to %1$s</string>
     <string name="report">Report</string>
     <string name="report_copied">Report copied</string>

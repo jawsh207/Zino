@@ -24,6 +24,8 @@ import app.struthio.nostr.core.emojiMap
 import app.struthio.nostr.core.summarizeInvoices
 import app.struthio.nostr.core.fileFromJson
 import app.struthio.nostr.core.fileToJson
+import app.struthio.nostr.core.glimpseOf
+import app.struthio.nostr.core.parentAddress
 import app.struthio.nostr.core.parseTags
 import app.struthio.nostr.core.parseZapReceipt
 import app.struthio.nostr.core.reactionGlyph
@@ -71,8 +73,11 @@ data class DmReaction(val id: String, val target: String, val sender: String, va
 /** A private conversation: who is in it, its latest message, and its name if one was given (NIP-17 `subject`). */
 data class Room(val key: String, val members: List<String>, val last: Dm, val subject: String? = null)
 
-/** Something that happened to you: a reply, mention, reaction, boost or zap, and who did it. */
-data class Alert(val event: Event, val actor: String, val msats: Long, val comment: String) {
+/**
+ * Something that happened to you: a reply, mention, reaction, boost or zap, and who did it. [post] is
+ * what it's about, if that's stored, and [me] whose notification it is.
+ */
+data class Alert(val event: Event, val actor: String, val msats: Long, val comment: String, val me: String, val post: Event? = null) {
     /** The note to open for this alert. */
     val target: String?
         get() = when (event.kind) {
@@ -86,8 +91,25 @@ data class Alert(val event: Event, val actor: String, val msats: Long, val comme
         Kind.REPOST, Kind.GENERIC_REPOST -> "$name boosted your note"
         Kind.ZAP_RECEIPT -> "$name zapped ${msats / 1000} sats"
         Kind.HIGHLIGHT -> str(R.string.x_highlighted_your_post, name)
-        else -> "$name replied or mentioned you"
+        else -> replyHeadline(name)
     }
+
+    /** Says whether a note or comment answers you, is elsewhere in your thread, or only names you. */
+    private fun replyHeadline(name: String): String {
+        val ref = threadRef(event)
+        val answered = post?.pubkey ?: ref.parentAuthor
+        return when {
+            answered == me -> str(R.string.x_replied_to_you, name)
+            ref.parent == null -> str(R.string.x_mentioned_you, name)
+            // Some apps don't say whose post they answer; until it's stored there's no telling.
+            answered == null -> str(R.string.x_replied_or_mentioned_you, name)
+            ref.rootAuthor == me -> str(R.string.x_replied_in_your_thread, name)
+            else -> str(R.string.x_mentioned_you, name)
+        }
+    }
+
+    /** A few words of your post this is about. */
+    val about: String? get() = post?.takeIf { it.pubkey == me }?.let(::glimpseOf)
 
     val detail: String
         get() = when (event.kind) {
@@ -413,15 +435,16 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
     /**
      * A thread: its root and replies. An article or editable video is also found by its address.
      * Replies to replies are followed too, as some apps name only the post they answer and not the
-     * one that started the thread.
+     * one that started the thread. The root is there whatever its kind, or its comments would seem
+     * to answer nothing.
      */
     fun thread(root: String, address: String? = null): List<Event> = events(
         """WITH RECURSIVE found(id) AS (
              SELECT id FROM events WHERE id=? OR root=? OR root=?
              UNION SELECT r.id FROM found f JOIN refs r ON r.value=f.id AND r.name='e'
                JOIN events e ON e.id=r.id AND e.kind IN ($REPLY_KINDS))
-           SELECT $COLUMNS FROM events WHERE id IN (SELECT id FROM found) AND kind IN ($THREAD_KINDS) ORDER BY created_at""",
-        arrayOf(root, root, address ?: root),
+           SELECT $COLUMNS FROM events WHERE id IN (SELECT id FROM found) AND (kind IN ($THREAD_KINDS) OR id=?) ORDER BY created_at""",
+        arrayOf(root, root, address ?: root, root),
     )
 
     /** The current version of an addressable event, if it's cached. */
@@ -619,13 +642,24 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         ) { e ->
             if (e.kind == Kind.ZAP_RECEIPT) {
                 zaps[e.id]?.let { (sender, msats, comment) ->
-                    if (sender !in muted) out += Alert(e, sender, msats, comment)
+                    if (sender !in muted) out += Alert(e, sender, msats, comment, me)
                 }
             } else if (e.pubkey !in muted) {
-                out += Alert(e, e.pubkey, 0, "")
+                out += Alert(e, e.pubkey, 0, "", me)
             }
         }
-        return out
+        return out.map { it.copy(post = subject(it.event)) }
+    }
+
+    /** The post a reply answers, or a reaction, boost or zap is for, if it's stored. */
+    fun subject(e: Event): Event? {
+        val id = when (e.kind) {
+            Kind.REACTION, Kind.REPOST, Kind.GENERIC_REPOST, Kind.ZAP_RECEIPT -> e.tags.values("e").lastOrNull()
+            else -> threadRef(e).parent
+        }
+        return id?.let(::event) ?: parentAddress(e)?.split(':', limit = 3)?.takeIf { it.size == 3 }?.let { (kind, author, d) ->
+            kind.toIntOrNull()?.let { address(it, author, d) }
+        }
     }
 
     /** When the newest notification arrived, for the unread dot. */

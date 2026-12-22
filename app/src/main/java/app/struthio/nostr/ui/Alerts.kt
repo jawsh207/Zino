@@ -61,7 +61,7 @@ fun AlertsScreen() {
     }
 }
 
-/** One notification: who did what, a glimpse of the post, and when. Tapping opens the post. */
+/** One notification: who did what, what they wrote, which post of yours it's about, and when. Tapping opens the post. */
 @Composable
 private fun AlertRow(alert: Alert, unread: Boolean, shape: Shape) {
     val core = LocalCore.current
@@ -78,6 +78,7 @@ private fun AlertRow(alert: Alert, unread: Boolean, shape: Shape) {
     }
     val headline = alert.headline(name)
     val detail = alert.detail
+    val about = alert.about
     val target = alert.target
     CardRow(shape, {
             core.readAlert(e.id)
@@ -86,7 +87,16 @@ private fun AlertRow(alert: Alert, unread: Boolean, shape: Shape) {
         headlineContent = {
             EmojiText(headline, emojiMap(e.tags), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = if (unread) FontWeight.Bold else null)
         },
-        supportingContent = detail.takeIf { it.isNotBlank() }?.let { { EmojiText(it, emojiMap(e.tags), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = if (unread) FontWeight.Bold else null) } },
+        supportingContent = if (detail.isBlank() && about == null) null else ({
+            Column {
+                if (detail.isNotBlank()) {
+                    EmojiText(detail, emojiMap(e.tags), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = if (unread) FontWeight.Bold else null)
+                }
+                about?.let {
+                    Text(str(R.string.your_post_x, it), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }),
         leadingContent = { UnreadAvatar(alert.actor, unread, 40.dp) },
         trailingContent = {
             Column {

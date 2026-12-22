@@ -126,6 +126,8 @@ Kinds Zino doesn't draw itself (anything outside `Kind.DRAWN`) show their `alt` 
 
 **Comment counts** are the replies under a post at any depth, as its thread shows them (`Store.stats`): replies hidden by a mute aren't counted, nor are likes and boosts from muted people, and the counts are worked out again when a mute changes. Some apps name only the post they answer, not the one that started the thread. `Store.thread` follows those replies down, and `Core.loadThread` follows them up to find the start. `threadOrder` in `core/Protocols.kt` puts every reply somewhere, even when what it answers is hidden or hasn't arrived.
 
+**Opening a reply** shows what it answers above it, whatever kind that is: an app listing or anything else Zino doesn't draw gets its name, description and Open in another app. `Core.storedThread` adds that post even when a comment names an older version of it, going by its address. The view starts at the answered post, and the opened reply is marked in the unread colour for a few seconds. When the post can't be found, the reply says so and offers Retry.
+
 Payment addresses (NIP-A3, kind 10133) show as chips on a profile, read by `core/Payments.kt`. Tapping one shows the whole address, to copy or open in another app; Zino doesn't pay them itself. Yours are edited with the rest of your profile, and only what you added or removed changes on the newest copy from your relays.
 
 The screens that draw posts are `ui/Note.kt` (every post card), `ui/Thread.kt` (a post and its replies), `ui/Article.kt`, `ui/Poll.kt`, `ui/Invoice.kt`, `ui/Embed.kt` and `ui/Viewer.kt`.

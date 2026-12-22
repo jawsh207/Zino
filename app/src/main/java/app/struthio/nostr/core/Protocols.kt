@@ -41,6 +41,16 @@ fun threadRef(event: Event): ThreadRef {
     return ThreadRef(eTags.first()[1], eTags.last()[1])
 }
 
+/** The address of the article, app listing or other addressable post a comment, reaction or boost is about, if it names one. */
+fun parentAddress(event: Event): String? = if (event.kind == Kind.NOTE) null else event.tags.value("a")
+
+/**
+ * True if [reply] answers [post]. An addressable post gets a new id with each edit, so a comment may
+ * name one that's gone; its address stays the same.
+ */
+fun answers(reply: Event, post: Event): Boolean =
+    threadRef(reply).parent == post.id || (Kind.isAddressable(post.kind) && addressOf(post) == parentAddress(reply))
+
 /**
  * A thread in reading order: each reply under what it answers, with how deep it sits. Every event
  * given is in the result once, so nothing that's counted goes missing: a reply to something that

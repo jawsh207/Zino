@@ -32,6 +32,18 @@ fun addressOf(event: Event): String = "${event.kind}:${event.pubkey}:${event.tag
 /** A post's `title` tag, if it has one. */
 fun titleOf(event: Event): String? = event.tags.value("title")?.trim()?.takeIf { it.isNotEmpty() }
 
+/** A post's title, or for kinds Zino doesn't draw, like an app listing, the name it goes by. */
+fun labelOf(event: Event): String? =
+    titleOf(event) ?: event.tags.value("name")?.trim()?.takeIf { it.isNotEmpty() && event.kind !in Kind.DRAWN }
+
+private val LINKS = Regex("""(?:https?://|nostr:)\S+""")
+
+/** A post in a few words, for pointing at it: its title, or its text without links. Null if that leaves nothing. */
+fun glimpseOf(event: Event): String? =
+    labelOf(event) ?: event.content.takeUnless { it.startsWith("{") }
+        ?.let { summarizeInvoices(it).replace(LINKS, " ").replace(Regex("\\s+"), " ").trim() }
+        ?.takeIf { it.isNotEmpty() }
+
 /**
  * A highlight (NIP-84): the marked passage, what the highlighter said about it, the text around it,
  * and where it's from: a post or article, or a web page.

@@ -10,7 +10,9 @@ import app.struthio.nostr.str
 import app.struthio.nostr.R
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +53,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -103,6 +106,7 @@ import app.struthio.nostr.core.subjectOf
 import app.struthio.nostr.core.highlightOf
 import app.struthio.nostr.core.voiceOf
 import app.struthio.nostr.core.AppHandler
+import app.struthio.nostr.core.labelOf
 import app.struthio.nostr.core.value
 import app.struthio.nostr.core.videoPost
 import app.struthio.nostr.core.parseContent
@@ -140,17 +144,27 @@ fun NoteCard(
     detail: Boolean = false,
     shape: Shape = RoundedCornerShape(24.dp),
     highlighted: Boolean = false,
+    /** Marks a note just opened from elsewhere, in the colour of unread messages; it fades when this ends. */
+    fresh: Boolean = false,
     onReply: ((Event) -> Unit)? = null,
     top: (@Composable () -> Unit)? = null,
     /** What a tap does; opening the note's thread unless said otherwise. */
     onClick: (() -> Unit)? = null,
 ) {
     val nav = LocalNav.current
+    val background = when {
+        fresh -> MaterialTheme.colorScheme.secondaryContainer
+        highlighted -> MaterialTheme.colorScheme.surfaceContainerHighest
+        else -> MaterialTheme.colorScheme.surfaceBright
+    }
+    val color by animateColorAsState(background, tween(600), label = "note")
     Surface(
         onClick = onClick ?: { nav.push(Screen.Thread(event.id)) },
         modifier = modifier.fillMaxWidth(),
         shape = shape,
-        color = if (highlighted) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceBright,
+        color = color,
+        // The colours halfway through the fade have no text colour of their own.
+        contentColor = contentColorFor(background),
     ) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = if (boostedBy != null) 12.dp else 16.dp, bottom = 8.dp)) {
             boostedBy?.let { BoostLine(it) }
@@ -280,18 +294,29 @@ fun NoteBody(event: Event, detail: Boolean = false, inQuote: Boolean = false) {
 }
 
 /**
- * An event of a kind Zino doesn't draw: its `alt` description (NIP-31) or the start of its content,
- * and a button to open it in an app that can (NIP-89).
+ * An event of a kind Zino doesn't draw: its title or name if it has one, its `alt` description
+ * (NIP-31), summary or the start of its content, and a button to open it in an app that can (NIP-89).
  */
 @Composable
 private fun OtherKind(event: Event, inQuote: Boolean) {
     var choosing by remember(event.id) { mutableStateOf(false) }
+    val title = labelOf(event)
     val about = event.tags.value("alt")?.takeIf { it.isNotBlank() }
+        ?: event.tags.value("summary")?.takeIf { it.isNotBlank() }
         ?: event.content.trim().takeIf { it.isNotEmpty() && !it.startsWith("{") }
         ?: str(R.string.a_kind_x_event, event.kind)
+    if (title != null) {
+        Text(
+            title,
+            modifier = Modifier.padding(top = if (inQuote) 4.dp else 12.dp),
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
     Text(
         about,
-        modifier = Modifier.padding(top = if (inQuote) 4.dp else 12.dp),
+        modifier = Modifier.padding(top = if (inQuote || title != null) 4.dp else 12.dp),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = if (inQuote) 3 else 8,

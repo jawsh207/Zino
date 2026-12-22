@@ -101,6 +101,9 @@ object Kind {
     /** NIP-37 private relays: where drafts go, the list itself encrypted to yourself. */
     const val PRIVATE_RELAYS = 10013
 
+    /** An app's page in Zapstore. Zino doesn't draw it, but people comment on it. */
+    const val APP_LISTING = 32267
+
     val VIDEOS = setOf(VIDEO, SHORT_VIDEO, EDITABLE_VIDEO, EDITABLE_SHORT_VIDEO)
 
     /** Kinds tagged as NIP-22 comments: comments themselves and voice replies (NIP-A0). */

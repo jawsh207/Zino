@@ -94,6 +94,7 @@ import app.struthio.nostr.core.secureRandom
 import app.struthio.nostr.core.sha256
 import app.struthio.nostr.core.stripEmoji
 import app.struthio.nostr.core.tagsToJson
+import app.struthio.nostr.core.parentAddress
 import app.struthio.nostr.core.threadRef
 import app.struthio.nostr.core.trustedNetwork
 import app.struthio.nostr.core.value
@@ -1958,35 +1959,76 @@ class Core(
     }
 
     /**
-     * The thread a note belongs to: its root, then everything replying to it. Some apps name the post
-     * they answer as the root, so a root that is itself a reply is followed up to where it started.
+     * The thread a note belongs to: its root, then everything replying to it, and the post it answers
+     * if that isn't among them. Some apps name the post they answer as the root, so a root that is
+     * itself a reply is followed up to where it started.
      */
     suspend fun loadThread(event: Event): String = withContext(Dispatchers.IO) {
         var rootEvent: Event? = event
         var root = event.id
         val seen = hashSetOf(event.id)
+        // Every id the root went by: an edited article or listing has a new one, and older comments name the old.
+        val names = linkedSetOf(event.id)
         while (true) {
-            val ref = rootEvent?.let(::threadRef) ?: break
+            val current = rootEvent ?: break
+            val ref = threadRef(current)
             val next = ref.root ?: break
-            // A comment naming its root only by address: find that article or video first.
-            val found = if (next.count { it == ':' } >= 2) fetchAddress(next) else fetchEvent(next, author = ref.rootAuthor)
+            val hints = threadHints(current)
+            val found = if (next.count { it == ':' } >= 2) {
+                // A comment naming its root only by address: find that article or video first.
+                fetchAddress(next, hints)
+            } else {
+                names += next
+                fetchEvent(next, hints, ref.rootAuthor)
+                    ?: current.tags.value("A")?.takeIf { current.kind in Kind.COMMENTS }?.let { fetchAddress(it, hints) }
+            }
             val id = found?.id ?: next
             if (!seen.add(id) || seen.size > MAX_CLIMB) break
+            if (Hex.isKey(id)) names += id
             rootEvent = found
             root = id
         }
         val address = rootEvent?.takeIf { Kind.isAddressable(it.kind) }?.let(::addressOf)
-        val relays = readRelays() + DEFAULT_RELAYS + relaysOf(event.pubkey)?.write.orEmpty() + relaysOf(event.pubkey)?.read.orEmpty()
+        val relays = threadHints(event).mapNotNull(::normalizeRelay) + readRelays() + DEFAULT_RELAYS +
+            relaysOf(event.pubkey)?.write.orEmpty() + relaysOf(event.pubkey)?.read.orEmpty()
         pool.query(
-            relays.take(8).toSet(),
+            relays.distinct().take(8).toSet(),
             listOfNotNull(
-                Filter(kinds = listOf(Kind.NOTE), tags = mapOf("e" to listOf(root)), limit = 300),
-                Filter(kinds = Kind.COMMENTS.toList(), tags = mapOf("E" to listOf(root)), limit = 300),
+                Filter(kinds = listOf(Kind.NOTE), tags = mapOf("e" to names.toList()), limit = 300),
+                Filter(kinds = Kind.COMMENTS.toList(), tags = mapOf("E" to names.toList()), limit = 300),
                 address?.let { Filter(kinds = Kind.COMMENTS.toList(), tags = mapOf("A" to listOf(it)), limit = 300) },
             ),
             onEvent = ::ingest,
         )
+        val ref = threadRef(event)
+        if (ref.parent != null && store.subject(event) == null) {
+            val hints = threadHints(event)
+            val found = if (Hex.isKey(ref.parent)) fetchEvent(ref.parent, hints, ref.parentAuthor) else null
+            if (found == null) parentAddress(event)?.let { fetchAddress(it, hints) }
+        }
         root
+    }
+
+    /**
+     * Where a reply says its thread can be found. App listings live on Zapstore's relay, which few
+     * people have in their lists. Only two are taken, as anyone can write anything in a tag.
+     */
+    private fun threadHints(event: Event): List<String> {
+        val named = event.tags.filter { it.size > 2 && it[0] in setOf("E", "A", "e", "a") }.map { it[2] }.filter { it.isNotBlank() }.distinct().take(2)
+        val listing = event.tags.any { it.size > 1 && it[0] == "A" && it[1].startsWith("${Kind.APP_LISTING}:") }
+        return if (listing) listOf(ZAPSTORE_RELAY) + named else named
+    }
+
+    /**
+     * What's stored of a thread, always with the post that was opened and the one it answers: those
+     * may be tied to an older version of the root, or be of a kind threads otherwise leave out.
+     */
+    fun storedThread(rootId: String, opened: Event?): List<Event> {
+        val address = store.event(rootId)?.takeIf { Kind.isAddressable(it.kind) }?.let(::addressOf)
+        val found = store.thread(rootId, address)
+        if (opened == null) return found
+        val older = threadRef(opened).root?.takeIf { it != rootId && it != address }?.let { store.thread(it) }.orEmpty()
+        return (found + older + listOfNotNull(store.subject(opened), opened)).distinctBy { it.id }.sortedBy { it.createdAt }
     }
 
     /**
@@ -3027,6 +3069,9 @@ class Core(
         private const val RETRY_SAME_EVENT_S = 60 * 60L
         /** How many roots that are themselves replies to follow up before settling for the last one. */
         private const val MAX_CLIMB = 10
+
+        /** Where Zapstore keeps app listings. */
+        private const val ZAPSTORE_RELAY = "wss://relay.zapstore.dev"
         /** Saved setting: the messaging relays whose whole history has been read. */
         private const val DM_HISTORY = "dm_history"
         /** How long after the last settings change they're saved to relays. */
