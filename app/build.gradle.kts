@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "app.struthio.nostr"
-        minSdk = 35
+        minSdk = 36
         targetSdk = 36
         versionCode = System.getenv("STRUTHIO_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = System.getenv("STRUTHIO_VERSION_NAME") ?: "0.1.0"
@@ -84,6 +84,9 @@ android {
 tasks.withType<Test>().configureEach {
     forkEvery = 1
     maxHeapSize = "2g"
+    // Robolectric's Android 16 opens shared memory at start through this part of Java, which Java
+    // keeps closed unless asked.
+    jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
     // Failed tests print their name and cause in the build log, where CI can report them.
     testLogging {
         events("failed")
