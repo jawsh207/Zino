@@ -8,7 +8,7 @@ match: '^Zino-v[0-9]+\.[0-9]+\.[0-9]+-arm64-v8a\.apk$'
 
 summary: A small, fast Nostr client in Material 3 Expressive
 description: |
-  A small, fast Nostr client for Android 15 and up, in your wallpaper's colours.
+  A small, fast Nostr client for Android 16 and up, in your wallpaper's colours.
 
   - **Feeds**: Following (outbox model), Trending, Global, your relays, and lists of people or
     hashtags, including lists made in other apps.
