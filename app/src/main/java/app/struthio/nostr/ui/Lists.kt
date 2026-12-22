@@ -140,7 +140,8 @@ private enum class NewList { PEOPLE, HASHTAGS, FOLLOW_HASHTAG }
 fun ListsScreen() {
     val core = LocalCore.current
     val nav = LocalNav.current
-    val lists by core.lists.collectAsState()
+    val all by core.lists.collectAsState()
+    val lists = all.filter { it.shown }
     val followed by core.followedLists.collectAsState()
     var menu by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf<NewList?>(null) }

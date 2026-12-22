@@ -350,6 +350,16 @@ class NewNipsTest {
     }
 
     @Test
+    fun otherAppsNotesAreNotShownAsLists() {
+        val alice = Keys.publicKey(Keys.generate())
+        assertTrue(!parseList(event(Kind.FOLLOW_SET, listOf(listOf("d", "notifications/lastOpened")))).shown)
+        assertTrue(!parseList(event(Kind.FOLLOW_SET, listOf(listOf("d", "mute"), listOf("p", alice)))).shown)
+        // A list just started has a title and nobody in it; one from another app may have people and no title.
+        assertTrue(parseList(event(Kind.FOLLOW_SET, listOf(listOf("d", "x"), listOf("title", "Friends")))).shown)
+        assertTrue(parseList(event(Kind.FOLLOW_SET, listOf(listOf("d", "x"), listOf("p", alice)))).shown)
+    }
+
+    @Test
     fun listsAreRenamedAndSearched() {
         val tags = listOf(listOf("d", "x"), listOf("title", "Old"), listOf("t", "#Nostr"))
         assertEquals(listOf(listOf("d", "x"), listOf("title", "New"), listOf("t", "#Nostr")), withTitle(tags, "New"))

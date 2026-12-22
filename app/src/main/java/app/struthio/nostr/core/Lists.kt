@@ -10,7 +10,8 @@ package app.struthio.nostr.core
 /**
  * One list as a feed: its kind and `d` tag (blank for the interests list), the title to show, the
  * people and hashtags in it, public and private together, and who made it. [hidden] names the
- * entries found only in the private part, which Zino can't take out.
+ * entries found only in the private part, which Zino can't take out. [named] is true if it was given
+ * a title, rather than showing its `d` tag for want of one.
  */
 data class UserList(
     val kind: Int,
@@ -21,6 +22,7 @@ data class UserList(
     val pubkey: String,
     val hidden: Set<String> = emptySet(),
     val description: String = "",
+    val named: Boolean = false,
 ) {
     /** How Zino tells lists apart, the same way as an `a` tag does. */
     val key: String get() = "$kind:$d"
@@ -34,6 +36,13 @@ data class UserList(
 
     /** True if nothing is in it. */
     val isEmpty: Boolean get() = people.isEmpty() && hashtags.isEmpty()
+
+    /**
+     * True if this is a list to show. Some apps keep their own notes in these kinds, like when
+     * notifications were last opened; those are empty and have no title. A set called "mute" is the
+     * form mute lists had before kind 10000, and nobody wants it as a feed.
+     */
+    val shown: Boolean get() = !(kind == Kind.FOLLOW_SET && d == "mute") && (!isEmpty || named)
 }
 
 /**
@@ -48,16 +57,16 @@ fun parseList(event: Event, private: Tags = emptyList()): UserList {
     val d = event.tags.value("d").orEmpty()
     val title = event.tags.value("title")?.trim()?.takeIf { it.isNotEmpty() }
         ?: event.tags.value("name")?.trim()?.takeIf { it.isNotEmpty() }
-        ?: d
     return UserList(
         event.kind,
         d,
-        title,
+        title ?: d,
         people + hiddenPeople,
         hashtags + hiddenHashtags,
         event.pubkey,
         (hiddenPeople + hiddenHashtags).toSet(),
         event.tags.value("description")?.trim().orEmpty(),
+        named = title != null,
     )
 }
 

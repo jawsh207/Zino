@@ -114,7 +114,7 @@ fun HomeScreen() {
     var listsOpen by rememberSaveable { mutableStateOf(false) }
     val mine by core.lists.collectAsState()
     val followed by core.followedLists.collectAsState()
-    val lists = mine + followed
+    val lists = mine.filter { it.shown } + followed
     val list = lists.firstOrNull { it.address == listAddress && !it.isEmpty }
     val source = list?.feedSource() ?: SOURCES[selected].second
     val feeds = core.homeFeeds

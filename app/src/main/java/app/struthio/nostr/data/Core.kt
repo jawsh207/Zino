@@ -2265,8 +2265,8 @@ class Core(
 
     /**
      * Reads your follow sets, interest sets and interests list from the database, opening their
-     * private entries when that needs no prompt. Empty ones are kept, so a list you just started
-     * is there to add to.
+     * private entries when that needs no prompt. All are kept, so an open list's screen sees it
+     * become empty; screens listing them leave out the ones not meant to be [UserList.shown].
      */
     private suspend fun refreshLists() {
         val pubkey = me ?: return
@@ -2288,7 +2288,7 @@ class Core(
     /** Your follow sets, for adding someone to one; empty ones too, so a new set shows before it has anyone. */
     fun followSets(): List<UserList> {
         val pubkey = me ?: return emptyList()
-        return store.allOf(pubkey, listOf(Kind.FOLLOW_SET)).map { parseList(it) }.sortedBy { it.title.lowercase() }
+        return store.allOf(pubkey, listOf(Kind.FOLLOW_SET)).map { parseList(it) }.filter { it.shown }.sortedBy { it.title.lowercase() }
     }
 
     /**
@@ -2393,7 +2393,7 @@ class Core(
     suspend fun searchLists(query: String): List<UserList> = withContext(Dispatchers.IO) {
         val searched = async { collectLists(searchRelays(), Filter(kinds = Kind.SETS, search = query, limit = 50)) }
         val packs = async { collectLists(DEFAULT_RELAYS.toSet(), Filter(kinds = listOf(Kind.FOLLOW_PACK), limit = 300)) }
-        (lists.value.filterNot { it.kind == Kind.INTERESTS } + followedLists.value + searched.await() + packs.await())
+        (lists.value.filter { it.shown && it.kind != Kind.INTERESTS } + followedLists.value + searched.await() + packs.await())
             .distinctBy { it.address }
             .filter { it.matches(query) }
             .sortedWith(compareByDescending<UserList> { it.pubkey == me || it.pubkey in follows.value }.thenByDescending { it.people.size + it.hashtags.size })
@@ -2409,7 +2409,7 @@ class Core(
             }
         }
         return synchronized(found) { found.values.toList() }.map { parseList(it) }
-            .filter { !it.isEmpty && it.pubkey !in muted.value }
+            .filter { !it.isEmpty && it.shown && it.pubkey !in muted.value }
     }
 
     /** Deletes one of your sets (NIP-09, by its address), here and on your relays. */

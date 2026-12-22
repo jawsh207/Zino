@@ -135,7 +135,7 @@ private fun Suggestions(text: String, people: List<String>, modifier: Modifier, 
     val tag = plainHashtag(text)
     // Only one word can be a hashtag, and a link or an address isn't one.
     val isTag = tag.isNotEmpty() && tag.length <= 40 && text.removePrefix("#").all { it.isLetterOrDigit() || it == '_' }
-    val lists = if (text.length < 2) emptyList() else (mine + followed).filter { it.kind != Kind.INTERESTS && it.matches(text) }.take(3)
+    val lists = if (text.length < 2) emptyList() else (mine + followed).filter { it.shown && it.kind != Kind.INTERESTS && it.matches(text) }.take(3)
     val searches = text.isNotEmpty() && !text.startsWith("#")
     val before = (if (searches) 1 else 0) + (if (isTag) 1 else 0)
     val count = before + lists.size + people.size
