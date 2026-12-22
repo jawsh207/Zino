@@ -44,6 +44,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -57,11 +58,13 @@ import app.struthio.nostr.core.threadRef
 import app.struthio.nostr.data.FeedSource
 import app.struthio.nostr.data.Upload
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import app.struthio.nostr.data.Feed
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import app.struthio.nostr.core.nowSeconds
 import app.struthio.nostr.core.summarizeInvoices
@@ -313,6 +316,14 @@ fun ComposeScreen(quoteId: String?) {
     var recording by remember { mutableStateOf(false) }
     var invoice by remember { mutableStateOf<Invoice?>(null) }
     var invoicing by remember { mutableStateOf(false) }
+    val field = remember { FocusRequester() }
+    val window = LocalWindowInfo.current
+    // Opens the keyboard, ready to write. Started from a widget or shortcut, the app's window isn't
+    // in front yet, and Android ignores a keyboard asked for before it is.
+    LaunchedEffect(Unit) {
+        snapshotFlow { window.isWindowFocused }.first { it }
+        field.requestFocus()
+    }
     val text = draft.value.text
     if (quoteId == null) {
         // Saved as it is typed, so leaving the screen or the app loses nothing.
@@ -356,7 +367,7 @@ fun ComposeScreen(quoteId: String?) {
                 modifier = Modifier.padding(end = 8.dp),
             ) { Text(if (sending) str(R.string.posting_2) else str(R.string.post)) }
         }
-        NoteField(draft, if (poll != null) str(R.string.ask_a_question) else str(R.string.what_s_on_your_mind), Modifier.fillMaxWidth().weight(1f).padding(PageGutter))
+        NoteField(draft, if (poll != null) str(R.string.ask_a_question) else str(R.string.what_s_on_your_mind), Modifier.fillMaxWidth().weight(1f).padding(PageGutter).focusRequester(field))
         // A voice message (NIP-A0) is a post of its own: the recording, with no text beside it.
         if (recording) {
             VoiceRecorderSheet(onDismiss = { recording = false }) { voice ->
