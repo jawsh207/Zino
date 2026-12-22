@@ -107,6 +107,7 @@ import app.struthio.nostr.core.value
 import app.struthio.nostr.core.videoPost
 import app.struthio.nostr.core.parseContent
 import app.struthio.nostr.core.parsePoll
+import app.struthio.nostr.core.parseList
 import app.struthio.nostr.core.repostedEvent
 import app.struthio.nostr.core.values
 import app.struthio.nostr.core.videoEmbed
@@ -559,7 +560,7 @@ internal fun QuoteCard(ref: Entity) {
     }
     val event = quoted
     Surface(
-        onClick = { event?.let { nav.push(Screen.Thread(it.id)) } ?: (ref as? Entity.Note)?.let { nav.push(Screen.Thread(it.id)) } },
+        onClick = { event?.let { nav.push(screenFor(it)) } ?: (ref as? Entity.Note)?.let { nav.push(Screen.Thread(it.id)) } },
         modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -579,7 +580,7 @@ internal fun QuoteCard(ref: Entity) {
                     )
                     Text(" · " + relativeTime(event.createdAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                NoteBody(event, inQuote = true)
+                if (event.kind in Kind.SETS) ListSummary(parseList(event)) else NoteBody(event, inQuote = true)
             }
         }
     }
@@ -789,7 +790,7 @@ fun linkedText(parts: List<Part>, emoji: Map<String, String>): AnnotatedString {
                         core.scope.launch {
                             val found = core.fetchAddress(entity.kind, entity.author, entity.identifier, entity.relays)
                             withContext(Dispatchers.Main) {
-                                if (found != null) nav.push(Screen.Thread(found.id)) else nav.say(str(R.string.couldn_t_find_that_post))
+                                if (found != null) nav.push(screenFor(found)) else nav.say(str(R.string.couldn_t_find_that_post))
                             }
                         }
                     }) { append("post") }

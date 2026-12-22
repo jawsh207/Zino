@@ -60,7 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import app.struthio.nostr.core.Entity
 import app.struthio.nostr.core.Nip19
 import app.struthio.nostr.data.Core
-import app.struthio.nostr.data.FeedSource
+import app.struthio.nostr.core.UserList
 import app.struthio.nostr.core.SharedPassage
 import app.struthio.nostr.core.parseShared
 import kotlinx.coroutines.CoroutineScope
@@ -86,7 +86,7 @@ sealed interface Screen {
     data object NewMessage : Screen
     /** Details about one relay. */
     data class RelayInfo(val url: String) : Screen
-    /** Searching people and posts. */
+    /** Searching people, posts and lists. */
     data object Search : Screen
     /** Settings. */
     data object Settings : Screen
@@ -105,16 +105,27 @@ sealed interface Screen {
     /** Your lists of people and hashtags (NIP-51). */
     data object Lists : Screen
 
-    /** One list's feed. */
-    data class ListFeed(val title: String, val source: FeedSource) : Screen
+    /** One list's feed. The list is as it was when opened; the screen follows its changes. */
+    data class ListFeed(val list: UserList) : Screen
+
+    /** Who or what is in a list, and changing it when it's yours. */
+    data class ListMembers(val list: UserList) : Screen
+
+    /** The lists someone has shared. */
+    data class ListsBy(val pubkey: String) : Screen
 }
 
 /** Whether the screen this sits in is the one being looked at. Hidden screens stop playing media. */
 val LocalScreenActive = compositionLocalOf { true }
 
 /** The same place, whichever way it was reached: relay and author hints don't make a thread a new one. */
-private fun Screen.sameAs(other: Screen): Boolean =
-    if (this is Screen.Thread && other is Screen.Thread) id == other.id else this == other
+private fun Screen.sameAs(other: Screen): Boolean = when {
+    this is Screen.Thread && other is Screen.Thread -> id == other.id
+    // A list may have changed since it was opened; its address hasn't.
+    this is Screen.ListFeed && other is Screen.ListFeed -> list.address == other.list.address
+    this is Screen.ListMembers && other is Screen.ListMembers -> list.address == other.list.address
+    else -> this == other
+}
 
 /** The screen stack: open screens, go back, and show short messages. */
 class Nav(private val scope: CoroutineScope, private val snackbar: SnackbarHostState) {
@@ -204,7 +215,7 @@ fun App(core: Core, deepLink: MutableStateFlow<String?>) {
                 is Entity.Note -> nav.push(Screen.Thread(entity.id, entity.relays, entity.author))
                 // Looked up outside this effect: clearing the link above restarts it, which would cancel the lookup.
                 is Entity.Address -> scope.launch {
-                    core.fetchAddress(entity.kind, entity.author, entity.identifier, entity.relays)?.let { nav.push(Screen.Thread(it.id)) }
+                    core.fetchAddress(entity.kind, entity.author, entity.identifier, entity.relays)?.let { nav.push(screenFor(it)) }
                         ?: nav.say(str(R.string.couldn_t_find_that_post))
                 }
                 else -> Unit
@@ -303,7 +314,9 @@ fun App(core: Core, deepLink: MutableStateFlow<String?>) {
                                 Screen.Bookmarks -> BookmarksScreen()
                                 Screen.Mutes -> MutesScreen()
                                 Screen.Lists -> ListsScreen()
-                                is Screen.ListFeed -> ListFeedScreen(screen.title, screen.source)
+                                is Screen.ListFeed -> ListFeedScreen(screen.list)
+                                is Screen.ListMembers -> ListMembersScreen(screen.list)
+                                is Screen.ListsBy -> ListsByScreen(screen.pubkey)
                             }
                         }
                       }

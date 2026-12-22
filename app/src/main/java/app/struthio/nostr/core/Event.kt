@@ -92,6 +92,12 @@ object Kind {
     /** NIP-51 interests: the hashtags you follow. */
     const val INTERESTS = 10015
 
+    /** NIP-51 follow pack: a named group of people, made to be shared. */
+    const val FOLLOW_PACK = 39089
+
+    /** The named lists other people can share and you can follow. */
+    val SETS = listOf(FOLLOW_SET, FOLLOW_PACK, INTEREST_SET)
+
     /** NIP-37 private relays: where drafts go, the list itself encrypted to yourself. */
     const val PRIVATE_RELAYS = 10013
 

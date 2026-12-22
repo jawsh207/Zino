@@ -1,6 +1,6 @@
 /*
- * The Home tab: the Following, Trending, Global and Relays feeds, the search pill with buttons for
- * your lists and settings, and the scrolling list of posts that every feed uses, with its new-posts
+ * The Home tab: the Following, Trending, Global and Relays feeds, your lists as feeds beside them,
+ * the search pill with the settings button, and the scrolling list of posts that every feed uses, with its new-posts
  * pill.
  */
 package app.struthio.nostr.ui
@@ -26,11 +26,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,12 +41,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.FloatingActionButton
@@ -64,6 +74,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -71,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.struthio.nostr.core.Event
 import app.struthio.nostr.core.GalleryItem
+import app.struthio.nostr.core.UserList
 import app.struthio.nostr.core.galleryMedia
 import app.struthio.nostr.data.Feed
 import app.struthio.nostr.data.FeedSource
@@ -97,26 +109,62 @@ fun HomeScreen() {
         if (sessionLoaded && follows.isEmpty() && !picked) selected = 1
         if (follows.isNotEmpty() && !picked) selected = 0
     }
+    // The list showing, by address, as its contents can change. One that's gone gives way to the feed chosen before it.
+    var listAddress by rememberSaveable { mutableStateOf<String?>(null) }
+    var listsOpen by rememberSaveable { mutableStateOf(false) }
+    val mine by core.lists.collectAsState()
+    val followed by core.followedLists.collectAsState()
+    val lists = mine + followed
+    val list = lists.firstOrNull { it.address == listAddress && !it.isEmpty }
+    val source = list?.feedSource() ?: SOURCES[selected].second
     val feeds = core.homeFeeds
-    val feed = feeds.getOrPut(selected) { Feed(core, SOURCES[selected].second) }
+    val feed = feeds.getOrPut(source) {
+        // Only the latest list's feed is kept; there could be many.
+        if (list != null) feeds.keys.removeAll { it is FeedSource.People || it is FeedSource.Topics }
+        Feed(core, source)
+    }
     DisposableEffect(feed) {
         feed.start()
         onDispose { feed.stop() }
     }
-    if (selected == 0) {
+    if (source == FeedSource.Following) {
         LaunchedEffect(follows) { if (follows.isNotEmpty()) feed.refresh() }
     }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Column(Modifier.padding(start = PageGutter, end = PageGutter, top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SearchPill(onSearch = { nav.push(Screen.Search) }, onLists = { nav.push(Screen.Lists) }, onSettings = { nav.push(Screen.Settings) })
-                FeedSelector(selected) {
-                    picked = true
-                    selected = it
+                SearchPill(onSearch = { nav.push(Screen.Search) }, onSettings = { nav.push(Screen.Settings) })
+                FeedSelector(
+                    selected,
+                    list?.label(),
+                    listsOpen,
+                    onSelect = {
+                        picked = true
+                        listAddress = null
+                        listsOpen = false
+                        selected = it
+                    },
+                    onLists = { listsOpen = !listsOpen },
+                )
+                AnimatedVisibility(listsOpen) {
+                    ListChips(
+                        lists,
+                        list,
+                        onChoose = {
+                            // An empty list has no feed to show, so it opens to be filled.
+                            if (it.isEmpty) {
+                                nav.push(Screen.ListMembers(it))
+                            } else {
+                                picked = true
+                                listAddress = it.address
+                            }
+                        },
+                        onManage = { nav.push(Screen.Lists) },
+                    )
                 }
             }
-            NoteList(feed, Modifier.weight(1f), scrollToTop = LocalNav.current.homeTapped, empty = if (selected == 0) str(R.string.follow_people_to_fill_this_feed) else str(R.string.nothing_here_yet))
+            NoteList(feed, Modifier.weight(1f), scrollToTop = LocalNav.current.homeTapped, empty = if (source == FeedSource.Following) str(R.string.follow_people_to_fill_this_feed) else str(R.string.nothing_here_yet))
         }
         FloatingActionButton(
             onClick = { nav.push(Screen.Compose()) },
@@ -128,9 +176,9 @@ fun HomeScreen() {
     }
 }
 
-/** The search bar at the top, with the lists and settings buttons beside it. */
+/** The search bar at the top, with the settings button in it. */
 @Composable
-private fun SearchPill(onSearch: () -> Unit, onLists: () -> Unit, onSettings: () -> Unit) {
+private fun SearchPill(onSearch: () -> Unit, onSettings: () -> Unit) {
     Surface(
         onClick = onSearch,
         shape = CircleShape,
@@ -150,9 +198,6 @@ private fun SearchPill(onSearch: () -> Unit, onLists: () -> Unit, onSettings: ()
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = onLists) {
-                Icon(Icons.AutoMirrored.Rounded.List, str(R.string.lists), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
             IconButton(onClick = onSettings) {
                 Icon(Icons.Rounded.Settings, str(R.string.settings), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -160,27 +205,82 @@ private fun SearchPill(onSearch: () -> Unit, onLists: () -> Unit, onSettings: ()
     }
 }
 
-/** Connected button group: the selected item grows into a pill, the way the mockup shows. */
+/**
+ * Connected button group: the chosen item grows into a pill, the way the mockup shows. The last one
+ * is your lists: it opens and closes the row of them, and takes the name of the one showing.
+ */
 @Composable
-private fun FeedSelector(selected: Int, onSelect: (Int) -> Unit) {
+private fun FeedSelector(selected: Int, listName: String?, listsOpen: Boolean, onSelect: (Int) -> Unit, onLists: () -> Unit) {
+    val turn by animateFloatAsState(if (listsOpen) 180f else 0f, label = "chevron")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         SOURCES.forEachIndexed { index, (label, _) ->
-            val active = index == selected
-            val full = 22.dp
-            val inner = 8.dp
-            val start by animateDpAsState(if (active || index == 0) full else inner, label = "start")
-            val end by animateDpAsState(if (active || index == SOURCES.lastIndex) full else inner, label = "end")
-            Surface(
-                onClick = { onSelect(index) },
-                shape = RoundedCornerShape(topStart = start, bottomStart = start, topEnd = end, bottomEnd = end),
-                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceBright,
-                contentColor = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(if (active) 1.3f else 1f).height(44.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(label, fontSize = 13.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
-                }
-            }
+            FeedPill(label, active = listName == null && index == selected, first = index == 0, onClick = { onSelect(index) })
+        }
+        FeedPill(listName ?: str(R.string.lists), active = listName != null, last = true, onClick = onLists) {
+            Icon(
+                Icons.Rounded.ExpandMore,
+                str(if (listsOpen) R.string.hide_your_lists else R.string.show_your_lists),
+                Modifier.size(18.dp).rotate(turn),
+            )
+        }
+    }
+}
+
+/** One item of the feed selector. Its width goes by its label, as five equal ones would cut off the longer words. */
+@Composable
+private fun RowScope.FeedPill(
+    label: String,
+    active: Boolean,
+    first: Boolean = false,
+    last: Boolean = false,
+    onClick: () -> Unit,
+    icon: (@Composable () -> Unit)? = null,
+) {
+    val full = 22.dp
+    val inner = 8.dp
+    val start by animateDpAsState(if (active || first) full else inner, label = "start")
+    val end by animateDpAsState(if (active || last) full else inner, label = "end")
+    // Long list names share the room of a nine-letter word and end in an ellipsis.
+    val room = 4f + label.length.coerceIn(5, 9) + (if (icon != null) 3f else 0f) + (if (active) 1.5f else 0f)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(topStart = start, bottomStart = start, topEnd = end, bottomEnd = end),
+        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceBright,
+        contentColor = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.weight(room).height(44.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label,
+                Modifier.weight(1f, fill = false),
+                fontSize = 13.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            icon?.invoke()
+        }
+    }
+}
+
+/** Your lists and the ones you follow, side by side under the feed selector, and a way to the Lists screen. */
+@Composable
+private fun ListChips(lists: List<UserList>, chosen: UserList?, onChoose: (UserList) -> Unit, onManage: () -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        items(lists, key = { it.address }) { list ->
+            FilterChip(
+                selected = list.address == chosen?.address,
+                onClick = { onChoose(list) },
+                label = { Text(list.label(), Modifier.widthIn(max = 200.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(if (list.ofHashtags) Icons.Rounded.Tag else Icons.Rounded.Group, null, Modifier.size(18.dp)) },
+            )
+        }
+        item(key = "manage") {
+            AssistChip(
+                onClick = onManage,
+                label = { Text(str(R.string.manage_lists)) },
+                leadingIcon = { Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp)) },
+            )
         }
     }
 }

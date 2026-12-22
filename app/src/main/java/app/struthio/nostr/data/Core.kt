@@ -76,6 +76,9 @@ import app.struthio.nostr.core.rankHandlers
 import app.struthio.nostr.core.UserList
 import app.struthio.nostr.core.parseList
 import app.struthio.nostr.core.withEntry
+import app.struthio.nostr.core.withTitle
+import app.struthio.nostr.core.matches
+import app.struthio.nostr.core.plainHashtag
 import app.struthio.nostr.core.MonitorSummary
 import app.struthio.nostr.core.RELAY_REPORT
 import app.struthio.nostr.core.reportIds
@@ -224,11 +227,11 @@ class Core(
     val dmRelays = MutableStateFlow<List<String>>(emptyList())
 
     /**
-     * The Home tab's feeds by tab, kept for as long as the account is open. Android drops a tab's
+     * The Home tab's feeds by where their posts come from, kept for as long as the account is open. Android drops a tab's
      * screen when you move to another tab; keeping the feeds here means coming back shows the same
      * posts instead of loading from scratch.
      */
-    val homeFeeds = HashMap<Int, Feed>()
+    val homeFeeds = HashMap<FeedSource, Feed>()
 
     /** How many signed events are waiting for a connection to be sent. */
     val waiting = MutableStateFlow(0)
@@ -250,6 +253,12 @@ class Core(
     private var settingsJob: Job? = null
     /** Your lists of people and hashtags (NIP-51), as feeds: the interests list first, then sets by title. */
     val lists = MutableStateFlow<List<UserList>>(emptyList())
+
+    /** Other people's lists you follow, in the order you followed them. */
+    val followedLists = MutableStateFlow<List<UserList>>(emptyList())
+
+    /** One change to a list at a time, so two quick ones can't start from the same copy and lose one. */
+    private val listsLock = Mutex()
 
     /** The private entries of lists already opened, by event id, so each is decrypted once. */
     private val openedLists = java.util.concurrent.ConcurrentHashMap<String, Tags>()
@@ -394,7 +403,10 @@ class Core(
             Kind.APP_DATA -> if (e.pubkey == me && e.tags.value("d") == SETTINGS_D) scope.launch { applySyncedSettings(e) }
             Kind.DRAFT -> if (e.pubkey == me && e.tags.value("d") == NOTE_DRAFT_D) scope.launch { applyRelayDraft(e) }
             Kind.PRIVATE_RELAYS -> if (e.pubkey == me) scope.launch { applyPrivateRelays(e) }
-            Kind.FOLLOW_SET, Kind.INTEREST_SET, Kind.INTERESTS -> if (e.pubkey == me) scope.launch { refreshLists() }
+            Kind.FOLLOW_SET, Kind.INTEREST_SET, Kind.INTERESTS, Kind.FOLLOW_PACK -> when {
+                e.pubkey == me -> scope.launch { refreshLists() }
+                followedLists.value.any { it.address == addressOf(e) } -> scope.launch { refreshFollowedLists() }
+            }
             Kind.DELETION -> if (e.pubkey == me && e.tags.values("a").isNotEmpty()) scope.launch { refreshLists() }
         }
     }
@@ -788,6 +800,7 @@ class Core(
         store.latest(pubkey, Kind.BOOKMARKS)?.let { applyBookmarks(it) }
         store.latest(pubkey, Kind.PRIVATE_RELAYS)?.let { applyPrivateRelays(it) }
         refreshLists()
+        refreshFollowedLists()
     }
 
     /** Refuses to sign in as someone who already has their own account on this phone. */
@@ -990,6 +1003,8 @@ class Core(
         mutedWords.value = emptySet()
         mutedTags.value = emptySet()
         mutedThreads.value = emptySet()
+        lists.value = emptyList()
+        followedLists.value = emptyList()
         dmRelays.value = emptyList()
         myRelays.value = RelayList(DEFAULT_RELAYS, DEFAULT_RELAYS)
         withContext(Dispatchers.Main) {
@@ -1019,6 +1034,7 @@ class Core(
                 delay(300)
             }
             sessionLoaded.value = true
+            launch { fetchFollowedLists() }
             if (waiting.value > 0) launch { sendWaiting() }
             if (prefs.getBoolean("settings_unsent", false)) settingsChanged()
             refreshTrustedNetwork()
@@ -1184,7 +1200,8 @@ class Core(
             false
         }
         val tagged = draft.tags.values("p").distinct().filter(Hex::isKey).take(20)
-        if (!queued && tagged.isNotEmpty()) scope.launch { runCatching { reachTagged(event, tagged, own) } }
+        // A list only names people; it isn't addressed to them, so it doesn't go to their inboxes.
+        if (!queued && tagged.isNotEmpty() && draft.kind !in Kind.SETS) scope.launch { runCatching { reachTagged(event, tagged, own) } }
         return event
     }
 
@@ -2240,14 +2257,16 @@ class Core(
         runCatching { unpackSettings(json, prefs) }.onFailure { return }
         prefs.edit().putLong("settings_at", e.createdAt).apply()
         changes.tryEmit(Unit)
+        refreshFollowedLists()
+        fetchFollowedLists()
     }
 
     // Lists (NIP-51)
 
     /**
      * Reads your follow sets, interest sets and interests list from the database, opening their
-     * private entries when that needs no prompt. Lists with nothing in them are left out: emptying
-     * a set is how many apps delete it.
+     * private entries when that needs no prompt. Empty ones are kept, so a list you just started
+     * is there to add to.
      */
     private suspend fun refreshLists() {
         val pubkey = me ?: return
@@ -2262,7 +2281,7 @@ class Core(
             }
             parseList(e, private)
         }
-        lists.value = found.filter { it.people.isNotEmpty() || it.hashtags.isNotEmpty() }
+        lists.value = found
             .sortedWith(compareBy<UserList> { it.kind != Kind.INTERESTS }.thenBy { it.title.lowercase() })
     }
 
@@ -2277,11 +2296,120 @@ class Core(
      * started. Only public entries change; private ones stay as they were.
      */
     suspend fun setInList(d: String?, title: String, pubkey: String, add: Boolean) {
-        val mine = author()
-        val current = d?.let { store.address(Kind.FOLLOW_SET, mine, it) ?: throw UserError(str(R.string.could_not_reach_your_relays_try)) }
-        val base = current?.tags ?: listOf(listOf("d", Hex.encode(randomBytes(8))), listOf("title", title.trim()))
-        publish(Draft(mine, nowSeconds(), Kind.FOLLOW_SET, withEntry(base, "p", pubkey, add), current?.content.orEmpty()))
+        if (d == null) createList(Kind.FOLLOW_SET, title, listOf(listOf("p", pubkey)))
+        else editSet(Kind.FOLLOW_SET, d) { withEntry(it, "p", pubkey, add) }
+    }
+
+    /** Starts a new set of people or of hashtags (by [kind]) with these entries, and returns it. */
+    suspend fun createList(kind: Int, title: String, entries: Tags = emptyList()): UserList {
+        val tags = listOf(listOf("d", Hex.encode(randomBytes(8))), listOf("title", title.trim())) + entries
+        val event = publish(Draft(author(), nowSeconds(), kind, tags, ""))
+        // Long enough for the new set to reach the database, where the lists are read from.
+        delay(150)
         refreshLists()
+        return parseList(event)
+    }
+
+    /**
+     * Changes the public tags of one of your sets, starting from its newest copy so nothing added
+     * on another device is lost. Its private part goes along untouched.
+     */
+    private suspend fun editSet(kind: Int, d: String, change: (Tags) -> Tags) {
+        listsLock.withLock {
+            val mine = author()
+            val current = fetchAddress(kind, mine, d) ?: throw UserError(str(R.string.could_not_reach_your_relays_try))
+            val tags = change(current.tags)
+            if (tags != current.tags) {
+                // Two changes in the same second would tie, and relays might keep the older one.
+                publish(Draft(mine, maxOf(nowSeconds(), current.createdAt + 1), kind, tags, current.content))
+                delay(150)
+            }
+        }
+        refreshLists()
+    }
+
+    /** Adds a person or hashtag to one of your lists, or takes one out. */
+    suspend fun setEntry(list: UserList, value: String, add: Boolean) {
+        when {
+            list.kind == Kind.INTERESTS -> setFollowedHashtag(value, add)
+            list.ofHashtags -> editSet(list.kind, list.d) { withEntry(it, "t", plainHashtag(value), add) }
+            else -> editSet(list.kind, list.d) { withEntry(it, "p", value, add) }
+        }
+    }
+
+    /** Gives one of your sets a new title. */
+    suspend fun renameList(list: UserList, title: String) = editSet(list.kind, list.d) { withTitle(it, title.trim()) }
+
+    /** Reads the lists you follow from the database; one not stored yet stays as it was last seen. */
+    private fun refreshFollowedLists() {
+        val seen = followedLists.value.associateBy { it.address }
+        followedLists.value = followedListAddresses(prefs).mapNotNull { address ->
+            val (kind, author, d) = address.split(':', limit = 3)
+            store.address(kind.toInt(), author, d)?.let { parseList(it) } ?: seen[address]
+        }
+    }
+
+    /** Gets the newest version of each list you follow, as whoever made it may have changed it. */
+    private suspend fun fetchFollowedLists() {
+        val addresses = followedListAddresses(prefs)
+        if (addresses.isEmpty()) return
+        addresses.forEach { fetchAddress(it) }
+        delay(150)
+        refreshFollowedLists()
+    }
+
+    /**
+     * Follows someone else's list or stops. Only its address is kept, with the settings that follow
+     * your account, so the feed changes as they change the list. Nothing public says you follow it.
+     */
+    suspend fun setFollowingList(list: UserList, follow: Boolean) {
+        val others = followedListAddresses(prefs) - list.address
+        val now = if (follow) others + list.address else others
+        prefs.edit().putString(FOLLOWED_LISTS, org.json.JSONArray(now).toString()).apply()
+        followedLists.value = followedLists.value.filterNot { it.address == list.address } + if (follow) listOf(list) else emptyList()
+        settingsChanged()
+        if (!follow) return
+        // Brings it into the database, so it's there next time without a connection.
+        fetchAddress(list.address)
+        delay(150)
+        refreshFollowedLists()
+    }
+
+    /** The lists someone has shared: follow sets, follow packs and interest sets with anything public in them. */
+    suspend fun listsBy(pubkey: String): List<UserList> = withContext(Dispatchers.IO) {
+        // Lists are kept where their author publishes, which may be nowhere you read (NIP-65).
+        ensureRelayLists(listOf(pubkey))
+        val relays = readRelays() + DEFAULT_RELAYS + relaysOf(pubkey)?.write.orEmpty()
+        collectLists(relays.toSet(), Filter(authors = listOf(pubkey), kinds = Kind.SETS, limit = 100))
+            .filter { it.pubkey == pubkey }
+            .sortedBy { it.title.lowercase() }
+    }
+
+    /**
+     * Lists whose title or description has the words in [query]: from search relays (NIP-50), and
+     * from the newest follow packs on the default relays, as few relays search lists. Ones by people
+     * you follow come first, then the biggest.
+     */
+    suspend fun searchLists(query: String): List<UserList> = withContext(Dispatchers.IO) {
+        val searched = async { collectLists(searchRelays(), Filter(kinds = Kind.SETS, search = query, limit = 50)) }
+        val packs = async { collectLists(DEFAULT_RELAYS.toSet(), Filter(kinds = listOf(Kind.FOLLOW_PACK), limit = 300)) }
+        (lists.value.filterNot { it.kind == Kind.INTERESTS } + followedLists.value + searched.await() + packs.await())
+            .distinctBy { it.address }
+            .filter { it.matches(query) }
+            .sortedWith(compareByDescending<UserList> { it.pubkey == me || it.pubkey in follows.value }.thenByDescending { it.people.size + it.hashtags.size })
+    }
+
+    /** Lists matching a filter, in their newest versions, without storing them: most are only looked at once. */
+    private suspend fun collectLists(relays: Set<String>, filter: Filter): List<UserList> {
+        val found = HashMap<String, Event>()
+        pool.query(relays, listOf(filter)) { e, _ ->
+            if (e.kind in Kind.SETS && !e.isExpired()) synchronized(found) {
+                val address = addressOf(e)
+                if ((found[address]?.createdAt ?: 0L) < e.createdAt) found[address] = e
+            }
+        }
+        return synchronized(found) { found.values.toList() }.map { parseList(it) }
+            .filter { !it.isEmpty && it.pubkey !in muted.value }
     }
 
     /** Deletes one of your sets (NIP-09, by its address), here and on your relays. */
@@ -2295,11 +2423,12 @@ class Core(
     /** Follows or unfollows a hashtag, on the newest interests list from your relays (NIP-51 kind 10015). */
     suspend fun setFollowedHashtag(tag: String, follow: Boolean) {
         val mine = author()
-        val value = tag.trim().removePrefix("#").lowercase()
+        val value = plainHashtag(tag)
         if (value.isEmpty()) return
         if (!latestFromRelays(mine, Kind.INTERESTS)) throw UserError(str(R.string.could_not_reach_your_relays_try))
         val current = store.latest(mine, Kind.INTERESTS)
-        publish(Draft(mine, nowSeconds(), Kind.INTERESTS, withEntry(current?.tags.orEmpty(), "t", value, follow), current?.content.orEmpty()))
+        publish(Draft(mine, maxOf(nowSeconds(), (current?.createdAt ?: 0L) + 1), Kind.INTERESTS, withEntry(current?.tags.orEmpty(), "t", value, follow), current?.content.orEmpty()))
+        delay(150)
         refreshLists()
     }
 

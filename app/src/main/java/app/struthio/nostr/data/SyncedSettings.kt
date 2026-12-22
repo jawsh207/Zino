@@ -7,11 +7,16 @@
 package app.struthio.nostr.data
 
 import android.content.SharedPreferences
+import app.struthio.nostr.core.Hex
+import app.struthio.nostr.core.Kind
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** The `d` tag naming Zino's settings among other apps' data (NIP-78). */
 const val SETTINGS_D = "zino/settings"
+
+/** The setting holding which of other people's lists you follow. No NIP has a list for this, so it's kept as app data. */
+const val FOLLOWED_LISTS = "followed_lists"
 
 /** Settings shared between devices, by their name in the account's preferences. */
 private val SYNCED_FLAGS = listOf("link_previews", "video_embeds", "trust_filter")
@@ -24,7 +29,20 @@ fun packSettings(prefs: SharedPreferences): String {
     prefs.getString("lookup_relays", null)?.let { relays ->
         o.put("lookup_relays", JSONArray(relays.split('\n').filter { it.isNotEmpty() }))
     }
+    if (prefs.contains(FOLLOWED_LISTS)) o.put(FOLLOWED_LISTS, JSONArray(followedListAddresses(prefs)))
     return o.toString()
+}
+
+/** The addresses (`kind:pubkey:d`) of other people's lists this account follows. */
+fun followedListAddresses(prefs: SharedPreferences): List<String> = runCatching {
+    val array = JSONArray(prefs.getString(FOLLOWED_LISTS, null) ?: "[]")
+    List(array.length()) { array.optString(it) }.filter(::isListAddress).distinct()
+}.getOrDefault(emptyList())
+
+/** True for the address of a kind of list that can be followed. */
+private fun isListAddress(address: String): Boolean {
+    val parts = address.split(':', limit = 3)
+    return parts.size == 3 && parts[0].toIntOrNull() in Kind.SETS && Hex.isKey(parts[1])
 }
 
 /**
@@ -40,5 +58,6 @@ fun unpackSettings(json: String, prefs: SharedPreferences) {
         val relays = List(array.length()) { array.optString(it) }.filter { it.startsWith("wss://") || it.startsWith("ws://") }
         if (relays.isNotEmpty()) edit.putString("lookup_relays", relays.joinToString("\n"))
     }
+    o.optJSONArray(FOLLOWED_LISTS)?.let { edit.putString(FOLLOWED_LISTS, it.toString()) }
     edit.apply()
 }

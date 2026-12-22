@@ -336,6 +336,33 @@ class NewNipsTest {
         assertTrue(withEntry(added, "p", alice, add = false).none { it.size > 1 && it[1] == alice })
     }
 
+    @Test
+    fun listsKnowTheirPrivateEntriesAndKind() {
+        val alice = Keys.publicKey(Keys.generate())
+        val bob = Keys.publicKey(Keys.generate())
+        val set = event(Kind.FOLLOW_SET, listOf(listOf("d", "abc"), listOf("p", alice)))
+        // Only what's in the private part alone is out of reach.
+        assertEquals(setOf(bob), parseList(set, private = listOf(listOf("p", bob), listOf("p", alice))).hidden)
+        assertEquals(addressOf(set), parseList(set).address)
+        // An empty list still knows what belongs in it.
+        assertTrue(parseList(event(Kind.INTEREST_SET, listOf(listOf("d", "x")))).ofHashtags)
+        assertTrue(!parseList(event(Kind.FOLLOW_SET, listOf(listOf("d", "x")))).ofHashtags)
+    }
+
+    @Test
+    fun listsAreRenamedAndSearched() {
+        val tags = listOf(listOf("d", "x"), listOf("title", "Old"), listOf("t", "#Nostr"))
+        assertEquals(listOf(listOf("d", "x"), listOf("title", "New"), listOf("t", "#Nostr")), withTitle(tags, "New"))
+        assertEquals(listOf(listOf("d", "x"), listOf("title", "New")), withTitle(listOf(listOf("d", "x")), "New"))
+        // A hashtag goes however it was written, and is never listed twice.
+        assertTrue(withEntry(tags, "t", "nostr", add = false).none { it[0] == "t" })
+        assertEquals(1, withEntry(tags, "t", "nostr", add = true).count { it[0] == "t" })
+        val pack = parseList(event(Kind.FOLLOW_PACK, listOf(listOf("d", "x"), listOf("title", "Bitcoin Artists"), listOf("description", "Painters"))))
+        assertTrue(pack.matches("artists bitcoin"))
+        assertTrue(pack.matches("painter"))
+        assertTrue(!pack.matches("bitcoin miners"))
+    }
+
     // NIP-89
 
     @Test

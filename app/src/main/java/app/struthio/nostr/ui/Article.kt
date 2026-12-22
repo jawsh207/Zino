@@ -213,7 +213,7 @@ private fun spans(list: List<Markdown.Span>): AnnotatedString {
                         is Entity.Note -> nav.push(Screen.Thread(entity.id, entity.relays, entity.author))
                         is Entity.Address -> core.scope.launch {
                             val found = core.fetchAddress(entity.kind, entity.author, entity.identifier, entity.relays)
-                            withContext(Dispatchers.Main) { found?.let { nav.push(Screen.Thread(it.id)) } }
+                            withContext(Dispatchers.Main) { found?.let { nav.push(screenFor(it)) } }
                         }
                         else -> if (entity == null) {
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }

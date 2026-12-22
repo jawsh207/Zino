@@ -102,7 +102,11 @@ A feed says "Nothing here yet" only after its relays have answered (or 10 second
 
 New posts that arrive while you're scrolled down wait behind the "new posts" pill in `ui/Home.kt`.
 
-**Lists (NIP-51).** Your follow sets (kind 30000), interest sets (kind 30015) and followed hashtags (kind 10015) are fetched with your other lists and kept in `Core.lists`, private entries included when they can be opened without a prompt (`core/Lists.kt` reads them). Each opens as a feed from the Lists button beside search: a follow set uses the outbox model like Following, and hashtags are asked from your read relays and the defaults. Someone can be added to a follow set, or a new one started, from their profile's menu, and a hashtag followed from its page. A set can be deleted from the Lists screen. Zino changes only public entries.
+**Lists (NIP-51).** Your follow sets (kind 30000), interest sets (kind 30015) and followed hashtags (kind 10015) are fetched with your other lists and kept in `Core.lists`, private entries included when they can be opened without a prompt (`core/Lists.kt` reads them). On Home, the Lists pill beside the other feeds opens a row of them, each shown as a feed right there; Manage lists leads to the Lists screen: a follow set uses the outbox model like Following, and hashtags are asked from your read relays and the defaults. The + on the Lists screen starts a set of people or hashtags, or follows a hashtag. A list's own screen adds and removes entries, renames it and deletes it. Someone can also be added from their profile's menu, and a hashtag followed from its page. Each change starts from the newest copy on your relays. Zino changes only public entries; private ones show with a lock.
+
+**Other people's lists.** Follow sets, interest sets and follow packs (kind 39089) by others can be opened from a profile's menu, a link or quote in a post, or search, and followed. No NIP says how to follow a list, so Zino keeps the addresses with your synced settings (`followed_lists` in `data/SyncedSettings.kt`, encrypted, NIP-78) and nothing public shows it. `Core.followedLists` holds the lists, fetched again each session, so the feed changes when the author changes the list.
+
+**Search.** While you type, `ui/Search.kt` suggests a search of posts, the hashtag, your lists and people. Submitting it shows Posts, People and Lists tabs. Posts and people come from the database and your search relays (NIP-50). Few relays search lists, so the newest follow packs on the default relays are also fetched and matched by title and description on the phone.
 
 Trending counts reactions and boosts from the last day. With the trusted network setting on, Global and Trending only show people you follow and the people they follow. That network is worked out once a day from the follow lists of the people you follow. Those lists are heavy, so they're asked from the lookup relays first, and from general relays only for the lists the lookup relays didn't have.
 
@@ -238,14 +242,15 @@ Some text still comes in English from places that can't use Android resources: w
 | Home feeds, search bar | `ui/Home.kt` |
 | Post cards, zap sheet | `ui/Note.kt`, `ui/NoteMenu.kt` |
 | Threads, hashtags, writing a post | `ui/Thread.kt`, `ui/Composer.kt`, `ui/Attach.kt` |
-| Profiles, follow lists, search | `ui/Profile.kt` |
+| Profiles, follow lists | `ui/Profile.kt` |
+| Search | `ui/Search.kt` |
 | Messages and chats | `ui/Messages.kt` |
 | Wallet | `ui/Wallet.kt` |
 | Notifications | `ui/Alerts.kt` |
 | Relays and relay details | `ui/Relays.kt` |
 | Settings, accounts, profile editing, sign-in | `ui/Settings.kt` |
 | Muted words, hashtags and threads | `ui/Mutes.kt` |
-| Lists and their feeds | `ui/Lists.kt` |
+| Lists, their feeds and what's in them | `ui/Lists.kt` |
 | QR scanning and codes | `ui/Qr.kt` |
 | Voice message player and recorder | `ui/Voice.kt` |
 | Theme, fonts, colours | `ui/Theme.kt` |

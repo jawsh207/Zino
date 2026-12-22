@@ -20,7 +20,8 @@ Taken on an emulator by the Screenshots workflow (`.github/workflows/screenshots
 - Voice messages: record up to a minute and post it, or send it in a chat. The microphone is used only while you record.
 - Lightning wallet through Nostr Wallet Connect
 - Image uploads, QR scanning and emoji reactions
-- Notifications, search, profiles, and follower and following lists
+- Search for posts, people, hashtags and lists
+- Notifications, profiles, and follower and following lists
 - Background notification checks every 15 minutes by default, through Android's own scheduler
 - Bookmarks, drafts, content warnings, @mentions, reporting, video and link previews
 - A follows-of-follows filter for Global and Trending
@@ -30,7 +31,7 @@ Taken on an emulator by the Screenshots workflow (`.github/workflows/screenshots
 - Highlights, subjects on notes and named group chats; share a passage from your browser to Zino to highlight it
 - Your unfinished note and your settings follow your account to other devices, encrypted to yourself
 - Kinds Zino doesn't show can be opened in another app
-- Lists of people and followed hashtags, each as a feed, including lists made in other apps
+- Lists of people and hashtags, each as a feed: make and edit your own, or follow lists and follow packs other people share
 - Posts, reactions and messages made without a connection are kept and sent once it's back
 - Long-press shortcuts on the app icon: New post, Messages and Scan QR code
 - Home screen widgets: Write a post, Wallet balance, and the newest posts from people you follow
@@ -67,7 +68,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | 47 | Nostr Wallet Connect, NIP-44 only |
 | 49 | Encrypted key backup |
 | 50 | Search |
-| 51 | Mute list (people, words, hashtags and threads), bookmarks, search relays, follow sets, interest sets and followed hashtags as feeds |
+| 51 | Mute list (people, words, hashtags and threads), bookmarks, search relays, follow sets, interest sets, follow packs and followed hashtags as feeds |
 | 55 | External signer apps |
 | 56 | Reports |
 | 57 | Zaps, including split tags and receipt validation |

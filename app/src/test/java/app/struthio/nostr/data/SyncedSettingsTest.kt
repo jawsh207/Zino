@@ -31,6 +31,20 @@ class SyncedSettingsTest {
     }
 
     @Test
+    fun followedListsCarryOverWithoutBadOnes() {
+        val good = "39089:${"a".repeat(64)}:pack:one"
+        val a = prefs("d")
+        a.edit().putString(FOLLOWED_LISTS, """["$good","1:nope:x","$good"]""").commit()
+        val b = prefs("e")
+        unpackSettings(packSettings(a), b)
+        assertEquals(listOf(good), followedListAddresses(b))
+        // Unfollowing the last one carries over too.
+        a.edit().putString(FOLLOWED_LISTS, "[]").commit()
+        unpackSettings(packSettings(a), b)
+        assertEquals(emptyList<String>(), followedListAddresses(b))
+    }
+
+    @Test
     fun badValuesAreSkipped() {
         val b = prefs("c")
         unpackSettings("""{"video_embeds":"yes","zap_default":-5,"lookup_relays":["https://not.a.relay"]}""", b)

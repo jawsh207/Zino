@@ -1,7 +1,7 @@
 /*
  * People: profile screens with banner, picture, about text, status, payment addresses and tabs for posts, replies,
- * boosts and a gallery; lists of who someone follows or who follows them; and search for people,
- * posts, hashtags and Nostr links.
+ * boosts and a gallery; lists of who someone follows or who follows them; and finding people by
+ * name, npub or Nostr address.
  */
 package app.struthio.nostr.ui
 
@@ -73,7 +73,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -82,7 +81,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.Button
@@ -91,7 +89,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -117,7 +114,6 @@ import app.struthio.nostr.core.Kind
 import app.struthio.nostr.core.Nip19
 import app.struthio.nostr.core.parseContent
 import app.struthio.nostr.core.invoicesIn
-import app.struthio.nostr.core.isNip05Address
 import app.struthio.nostr.core.replaceInvoices
 import app.struthio.nostr.data.Core
 import app.struthio.nostr.data.Feed
@@ -327,6 +323,10 @@ fun ProfileScreen(pubkey: String) {
                             menu = false
                             addingToList = true
                         })
+                        DropdownMenuItem(text = { Text(str(R.string.lists_they_made)) }, onClick = {
+                            menu = false
+                            nav.push(Screen.ListsBy(pubkey))
+                        })
                         val isMuted = pubkey in muted
                         DropdownMenuItem(text = { Text(if (isMuted) str(R.string.unmute) else str(R.string.mute)) }, onClick = {
                             menu = false
@@ -416,73 +416,9 @@ fun rememberPeople(query: String): List<String> {
     }
 }
 
-/** Search for people and posts. A hashtag, Nostr address or nostr link opens what it points at. */
+/** A person as a row: picture, name and Nostr address, with room for a button at the end. */
 @Composable
-fun SearchScreen() {
-    val core = LocalCore.current
-    val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("") }
-    var submitted by remember { mutableStateOf("") }
-    val feed = remember(submitted) { submitted.takeIf { it.isNotBlank() }?.let { Feed(core, FeedSource.Search(it)) } }
-    DisposableEffect(feed) {
-        feed?.start()
-        onDispose { feed?.stop() }
-    }
-    val people = rememberPeople(query)
-
-    /** Opens what was typed if it's a hashtag, Nostr address or link; otherwise searches. */
-    fun submit() {
-        val text = query.trim()
-        when {
-            text.startsWith("#") && text.length > 1 -> nav.push(Screen.Hashtag(text.drop(1)))
-            isNip05Address(text) && people.isNotEmpty() -> nav.push(Screen.Profile(people.first()))
-            else -> when (val entity = Nip19.decode(text)) {
-                is Entity.Profile -> nav.push(Screen.Profile(entity.pubkey))
-                is Entity.Note -> nav.push(Screen.Thread(entity.id, entity.relays, entity.author))
-                is Entity.Address -> scope.launch {
-                    core.fetchAddress(entity.kind, entity.author, entity.identifier, entity.relays)?.let { nav.push(Screen.Thread(it.id)) }
-                }
-                else -> submitted = text
-            }
-        }
-    }
-
-    Column(Modifier.fillMaxSize().imePadding()) {
-        BackBar(str(R.string.search))
-        OutlinedTextField(
-            query,
-            { query = it },
-            placeholder = { Text(str(R.string.notes_people_tags_npub)) },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            trailingIcon = {
-                Row {
-                    ScanButton {
-                        query = it.removePrefix("nostr:")
-                        submit()
-                    }
-                    IconButton(onClick = ::submit) { Icon(Icons.Rounded.Search, str(R.string.search)) }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = PageGutter),
-        )
-        if (feed != null) {
-            NoteList(feed, Modifier.weight(1f).padding(top = 8.dp), empty = str(R.string.no_notes_found))
-        } else {
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = PageGutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                itemsIndexed(people, key = { _, it -> it }) { index, pubkey ->
-                    PersonRow(core, pubkey, segmentShape(index, people.size)) { nav.push(Screen.Profile(pubkey)) }
-                }
-            }
-        }
-    }
-}
-
-/** A person as a row: picture, name and Nostr address. */
-@Composable
-fun PersonRow(core: Core, pubkey: String, shape: Shape, onClick: () -> Unit) {
+fun PersonRow(core: Core, pubkey: String, shape: Shape, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     LaunchedEffect(pubkey) { core.wantProfile(pubkey) }
     CardRow(
         shape,
@@ -497,6 +433,7 @@ fun PersonRow(core: Core, pubkey: String, shape: Shape, onClick: () -> Unit) {
         },
         supportingContent = core.profiles[pubkey]?.nip05?.let { { Text(it) } },
         leadingContent = { Avatar(pubkey, 40.dp) },
+        trailingContent = trailing,
     )
 }
 
