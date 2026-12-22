@@ -1,6 +1,7 @@
 /*
  * Lightning invoices in posts and messages: a card with the amount and description, and a button
- * to pay through the connected wallet or open another wallet app.
+ * to pay through the connected wallet or open another wallet app. Also adding one to what you
+ * write: the sheet that makes it, and how it shows until it's posted.
  */
 package app.struthio.nostr.ui
 
@@ -14,13 +15,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,10 +41,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.struthio.nostr.core.Invoice
 import app.struthio.nostr.core.formatSats
 import app.struthio.nostr.core.nowSeconds
+import app.struthio.nostr.core.parseInvoice
+import app.struthio.nostr.data.UserError
 
 /** A BOLT-11 invoice, wherever one appears. Paying always stops to ask first. */
 @Composable
@@ -121,5 +132,104 @@ fun InvoiceCard(invoice: Invoice) {
             },
             dismissButton = { TextButton({ confirming = false }) { Text(str(R.string.cancel)) } },
         )
+    }
+}
+
+/** How long an invoice in a post is asked to last. Wallets often give an hour, which a post outlives. */
+private const val POSTED_INVOICE_S = 7 * 86400L
+
+/**
+ * A sheet for adding an invoice to a post or reply: made by the connected wallet, or pasted from
+ * another one when no wallet that can make them is connected.
+ */
+@Composable
+fun InvoiceSheet(onDismiss: () -> Unit, onReady: (Invoice) -> Unit) {
+    val core = LocalCore.current
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
+    val connected by core.wallet.connected.collectAsState()
+    val canMake = connected && core.wallet.supports("make_invoice")
+    var amount by remember { mutableStateOf("") }
+    var memo by remember { mutableStateOf("") }
+    var pasted by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(str(R.string.lightning_invoice), style = MaterialTheme.typography.titleLarge)
+            Text(
+                str(if (canMake) R.string.posted_invoice_explained else R.string.paste_an_invoice_explained),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (canMake) {
+                OutlinedTextField(
+                    amount,
+                    { amount = it.filter(Char::isDigit).take(9) },
+                    label = { Text(str(R.string.amount_in_sats)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(memo, { memo = it }, label = { Text(str(R.string.description_optional)) }, modifier = Modifier.fillMaxWidth())
+                Button(
+                    onClick = {
+                        busy = true
+                        scope.act(nav) {
+                            try {
+                                val made = core.wallet.makeInvoice(amount.toLong(), memo.trim(), POSTED_INVOICE_S)
+                                // One that can't be read here wouldn't show as an invoice in the post either.
+                                onReady(parseInvoice(made) ?: throw UserError(str(R.string.the_wallet_returned_no_invoice)))
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                    enabled = !busy && (amount.toLongOrNull() ?: 0) > 0,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(str(if (busy) R.string.creating_invoice else R.string.create_invoice)) }
+            } else {
+                val invoice = remember(pasted) { parseInvoice(pasted) }
+                val expired = invoice != null && invoice.expiresAt <= nowSeconds()
+                OutlinedTextField(
+                    pasted,
+                    { pasted = it },
+                    label = { Text(str(R.string.lightning_invoice)) },
+                    isError = expired || (invoice == null && pasted.isNotBlank()),
+                    supportingText = if (expired) ({ Text(str(R.string.expired)) }) else null,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = { invoice?.let(onReady) },
+                    enabled = invoice != null && !expired,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(str(R.string.add)) }
+            }
+        }
+    }
+}
+
+/** The invoice that will go out with what's being written, with a button to take it off. */
+@Composable
+fun AttachedInvoice(invoice: Invoice, onRemove: () -> Unit) {
+    Surface(
+        Modifier.padding(horizontal = PageGutter, vertical = 6.dp).fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceBright,
+    ) {
+        Row(Modifier.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Rounded.Bolt, null, tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)) {
+                Text(invoice.msats?.let(::formatSats) ?: str(R.string.any_amount), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    invoice.memo?.takeIf { it.isNotBlank() } ?: str(R.string.lightning_invoice),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onRemove) { Icon(Icons.Rounded.Close, str(R.string.remove_invoice)) }
+        }
     }
 }

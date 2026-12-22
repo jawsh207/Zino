@@ -270,6 +270,14 @@ class NewNipsTest {
     // NIP-A0
 
     @Test
+    fun invoicesGoAtTheEndOfAPost() {
+        val invoice = Invoice("lnbc1example", null, null, 0)
+        assertEquals("Coffee fund\n\nlnbc1example", withInvoice("Coffee fund ", invoice))
+        assertEquals("lnbc1example", withInvoice("", invoice))
+        assertEquals("Coffee fund", withInvoice("Coffee fund", null))
+    }
+
+    @Test
     fun voiceMessagesReadTheirRecording() {
         val url = "https://blossom.example/abc.m4a"
         val tags = listOf(voiceImeta(url, "c".repeat(64), 1000, 12, listOf(0, 50, 100)))
@@ -278,6 +286,14 @@ class NewNipsTest {
         assertEquals(12, voice.seconds)
         assertEquals(listOf(0, 50, 100), voice.waveform)
         assertNull(voiceOf(event(Kind.VOICE, emptyList(), "not a link")))
+        // Under a note deep in a thread, a voice reply names the note that started it, so it's found with the rest.
+        val rootId = "d".repeat(64)
+        val author = Keys.publicKey(Keys.generate())
+        val note = event(Kind.NOTE, listOf(listOf("e", rootId, "", "root", author), listOf("e", "e".repeat(64), "", "reply")))
+        val underNote = threadRef(event(Kind.VOICE_REPLY, commentTags(note, "wss://r"), url))
+        assertEquals(ThreadRef(rootId, note.id, author, note.pubkey), underNote)
+        val top = event(Kind.NOTE, emptyList())
+        assertEquals(ThreadRef(top.id, top.id, top.pubkey, top.pubkey), threadRef(event(Kind.VOICE_REPLY, commentTags(top, "wss://r"), url)))
         // Voice replies thread like comments (NIP-22).
         val (kind, replyTags) = replyTags(event(Kind.VOICE, tags, url), "wss://r")
         assertEquals(Kind.COMMENT, kind)

@@ -81,7 +81,22 @@ fun replyTags(parent: Event, hint: String): Pair<Int, Tags> {
         subjectOf(parent.tags)?.let { tags += listOf("subject", replySubject(it)) }
         return Kind.NOTE to tags
     }
-    if (parent.kind in Kind.COMMENTS) {
+    return Kind.COMMENT to commentTags(parent, hint)
+}
+
+/**
+ * NIP-22 tags for a comment on [parent]: the thread's root in capitals, then the parent. Voice
+ * replies use them under notes too, as NIP-A0 has no other form; the root is then the note that
+ * started the thread, so the reply is found with the rest of it.
+ */
+fun commentTags(parent: Event, hint: String): Tags {
+    val tags = ArrayList<List<String>>()
+    val noteRoot = if (parent.kind == Kind.NOTE) threadRef(parent) else null
+    if (noteRoot?.root != null) {
+        tags += listOf("E", noteRoot.root, "", noteRoot.rootAuthor ?: "").dropLastWhile { it.isEmpty() }
+        tags += listOf("K", Kind.NOTE.toString())
+        noteRoot.rootAuthor?.let { tags += listOf("P", it) }
+    } else if (parent.kind in Kind.COMMENTS) {
         parent.tags.filter { it.isNotEmpty() && it[0] in setOf("E", "A", "I", "K", "P") }.forEach { tags += it }
     } else {
         tags += listOf("E", parent.id, hint, parent.pubkey)
@@ -94,7 +109,7 @@ fun replyTags(parent: Event, hint: String): Pair<Int, Tags> {
     if (Kind.isAddressable(parent.kind)) tags += listOf("a", addressOf(parent), hint)
     tags += listOf("k", parent.kind.toString())
     tags += listOf("p", parent.pubkey, hint)
-    return Kind.COMMENT to tags
+    return tags
 }
 
 /** Parts of a note body. */
@@ -252,6 +267,10 @@ private const val TAG_EXPIRY = 6
 
 /** Every valid Lightning invoice in the text. */
 fun invoicesIn(text: String): List<Invoice> = INVOICE.findAll(text).mapNotNull { parseInvoice(it.value) }.toList()
+
+/** What a post says with an invoice attached: the text, then the invoice on a line of its own, where apps look for it. */
+fun withInvoice(text: String, invoice: Invoice?): String =
+    if (invoice == null) text else listOf(text.trim(), invoice.text).filter { it.isNotEmpty() }.joinToString("\n\n")
 
 /** The text with each invoice swapped for [with], leaving anything that only looks like one. */
 fun replaceInvoices(text: String, with: (Invoice) -> String): String =

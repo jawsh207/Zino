@@ -87,6 +87,11 @@
     <string name="couldn_t_reach_your_wallet_x">Couldn\'t reach your wallet: %1$s</string>
     <string name="couldn_t_set_your_status">Couldn\'t set your status</string>
     <string name="create_account">Create account</string>
+    <string name="creating_invoice">Creating invoice…</string>
+    <string name="add_an_invoice">Add a Lightning invoice</string>
+    <string name="remove_invoice">Remove invoice</string>
+    <string name="posted_invoice_explained">Only one person can pay an invoice, and only until it expires. Zino asks your wallet to keep it open for a week, but some wallets allow less.</string>
+    <string name="paste_an_invoice_explained">Paste an invoice from your wallet app. To make one here, connect a wallet that can create invoices in the Wallet tab.</string>
     <string name="create_invoice">Create invoice</string>
     <string name="delete">Delete</string>
     <string name="delete_account_everywhere">Delete account everywhere?</string>

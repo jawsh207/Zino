@@ -280,10 +280,14 @@ class Wallet(private val core: Core) {
         runCatching { refresh() }
     }
 
-    /** Asks the wallet for an invoice to receive [sats]. */
-    suspend fun makeInvoice(sats: Long, description: String): String {
+    /**
+     * Asks the wallet for an invoice to receive [sats], good for [expiry] seconds if given. A wallet
+     * may choose its own time instead.
+     */
+    suspend fun makeInvoice(sats: Long, description: String, expiry: Long? = null): String {
         val params = JSONObject().put("amount", sats * 1000)
         if (description.isNotBlank()) params.put("description", description)
+        if (expiry != null) params.put("expiry", expiry)
         return call("make_invoice", params).optString("invoice").ifEmpty { throw UserError(str(R.string.the_wallet_returned_no_invoice)) }
     }
 

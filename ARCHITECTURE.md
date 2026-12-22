@@ -177,6 +177,8 @@ The wallet uses Nostr Wallet Connect (NIP-47) and lives in `data/Wallet.kt` and 
 
 A zap (NIP-57) works like this: `Core.zap` gets an invoice from the recipient's lightning address (`net/Lnurl.kt`), then pays it through the wallet. A post with zap splits gets one invoice per person, each for their share. If no wallet is connected, the invoice opens in a wallet app instead.
 
+An invoice can also go out in a post or reply. `InvoiceSheet` in `ui/Invoice.kt` asks the wallet for one that lasts a week (NIP-47 `make_invoice`), or takes one pasted from another app. It's added to the end of the text, where Zino and other apps show it as an invoice.
+
 Zap receipts only count after they're checked against the key of the lightning service that issued them.
 
 ## Notifications
@@ -222,7 +224,7 @@ The mute list (NIP-51, kind 10000) can hold people (`p`), words (`word`), hashta
 
 - **Uploads.** `data/Media.kt` uploads to Blossom servers (NIP-B7). Photos are turned upright and re-encoded first, which removes location and other hidden details.
 - **Blurred previews.** Posts can include a blurhash for each picture in its imeta tag (NIP-92). `core/Blurhash.kt` paints it as a tiny picture, which `NetImage` stretches over the picture's space until the real one has loaded.
-- **Voice messages (NIP-A0).** `ui/Voice.kt` plays kind 1222 voice posts and kind 1244 voice replies (tagged like NIP-22 comments, so they sit in threads with them), drawing the waveform from the imeta tag when there is one. Recording uses Android's `MediaRecorder`: AAC in an .m4a file, up to a minute, with the level sampled ten times a second as the waveform. The file waits in the cache only until it's sent. From the writing screen it's uploaded and posted as kind 1222; in a chat it goes as an encrypted file message (kind 15), and is decrypted into memory to play. The player is made, prepared and released on a thread of its own, for the same reason as videos.
+- **Voice messages (NIP-A0).** `ui/Voice.kt` plays kind 1222 voice posts and kind 1244 voice replies (tagged like NIP-22 comments, so they sit in threads with them), drawing the waveform from the imeta tag when there is one. Recording uses Android's `MediaRecorder`: AAC in an .m4a file, up to a minute, with the level sampled ten times a second as the waveform. The file waits in the cache only until it's sent. From the writing screen it's uploaded and posted as kind 1222; from the + beside the reply box it goes as a kind 1244 reply, under notes too; in a chat it goes as an encrypted file message (kind 15), and is decrypted into memory to play. The player is made, prepared and released on a thread of its own, for the same reason as videos.
 - **Downloads.** Pictures are fetched with `net/Http.kt`. They're cached on disk, and decoded pictures are kept in memory (`Images` in `ui/Common.kt`).
 
 ## Text and languages

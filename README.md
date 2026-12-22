@@ -17,8 +17,9 @@ Taken on an emulator by the Screenshots workflow (`.github/workflows/screenshots
 - Home feeds: Following (outbox model), Trending, Global and your own relays
 - Notes with comments, boosts and quotes, reactions and zaps
 - Private messages, including encrypted photos, voice messages and files
-- Voice messages: record up to a minute and post it, or send it in a chat. The microphone is used only while you record.
+- Voice messages: record up to a minute and post it, reply with it, or send it in a chat. The microphone is used only while you record.
 - Lightning wallet through Nostr Wallet Connect
+- Lightning invoices in posts and replies, made by your wallet or pasted in
 - Image uploads, QR scanning and emoji reactions
 - Search for posts, people, hashtags and lists
 - Notifications, profiles, and follower and following lists

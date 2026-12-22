@@ -1,6 +1,6 @@
 /*
  * Adding pictures and emoji to what you write: a button that uploads a picture from the phone, the
- * row of attached pictures, and the emoji picker.
+ * + menu beside the reply box, the row of attached pictures, and the emoji picker.
  */
 package app.struthio.nostr.ui
 
@@ -22,9 +22,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,9 +51,12 @@ import androidx.compose.ui.unit.sp
 import app.struthio.nostr.core.DEFAULT_REACTION
 import app.struthio.nostr.data.Upload
 
+/** The way to add a picture: whether one is uploading now, and [pick] to choose another. */
+private class ImagePicker(val busy: Boolean, val pick: () -> Unit)
+
 /** Picks one image through the system photo picker and uploads it. */
 @Composable
-fun AttachImageButton(onUploaded: (Upload) -> Unit) {
+private fun rememberImagePicker(onUploaded: (Upload) -> Unit): ImagePicker {
     val core = LocalCore.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
@@ -65,14 +73,60 @@ fun AttachImageButton(onUploaded: (Upload) -> Unit) {
             }
         }
     }
-    IconButton(
-        { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        enabled = !busy,
-    ) {
-        if (busy) {
+    return ImagePicker(busy) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+}
+
+/** A button that adds a picture, with a spinner while it uploads. */
+@Composable
+fun AttachImageButton(onUploaded: (Upload) -> Unit) {
+    val picker = rememberImagePicker(onUploaded)
+    IconButton(picker.pick, enabled = !picker.busy) {
+        if (picker.busy) {
             CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
         } else {
             Icon(Icons.Rounded.AddPhotoAlternate, str(R.string.add_image))
+        }
+    }
+}
+
+/** The + beside the reply box: a picture, a voice message or a Lightning invoice. */
+@Composable
+fun AttachMenuButton(enabled: Boolean, onUploaded: (Upload) -> Unit, onVoice: () -> Unit, onInvoice: () -> Unit) {
+    val picker = rememberImagePicker(onUploaded)
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton({ open = true }, enabled = enabled && !picker.busy) {
+            if (picker.busy) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            } else {
+                Icon(Icons.Rounded.Add, str(R.string.attach))
+            }
+        }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem(
+                text = { Text(str(R.string.photo)) },
+                leadingIcon = { Icon(Icons.Rounded.AddPhotoAlternate, null) },
+                onClick = {
+                    open = false
+                    picker.pick()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(str(R.string.voice_message)) },
+                leadingIcon = { Icon(Icons.Rounded.Mic, null) },
+                onClick = {
+                    open = false
+                    onVoice()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(str(R.string.lightning_invoice)) },
+                leadingIcon = { Icon(Icons.Rounded.Bolt, null) },
+                onClick = {
+                    open = false
+                    onInvoice()
+                },
+            )
         }
     }
 }

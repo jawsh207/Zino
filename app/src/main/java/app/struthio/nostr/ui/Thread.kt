@@ -1,6 +1,6 @@
 /*
  * Reading and writing: a post with its replies laid out as a thread, the posts with a hashtag, and
- * the screen for writing a post, with mentions, pictures, polls and quotes.
+ * the screen for writing a post, with mentions, pictures, voice messages, invoices, polls and quotes.
  */
 package app.struthio.nostr.ui
 
@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Mic
@@ -47,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.struthio.nostr.core.Event
+import app.struthio.nostr.core.Invoice
+import app.struthio.nostr.core.withInvoice
 import app.struthio.nostr.core.Kind
 import app.struthio.nostr.core.addressOf
 import app.struthio.nostr.core.threadOrder
@@ -138,6 +141,9 @@ fun ThreadScreen(screen: Screen.Thread) {
     val draft = remember { NoteDraft() }
     var sending by remember { mutableStateOf(false) }
     val attached = remember { mutableStateListOf<Upload>() }
+    var invoice by remember { mutableStateOf<Invoice?>(null) }
+    var invoicing by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf(false) }
     var replyTo by remember(screen.id) { mutableStateOf<Event?>(null) }
     val target = replyTo ?: focus
     val list = remember(notes, focus) { notes.ifEmpty { listOfNotNull(focus?.let { it to 0 }) } }
@@ -201,12 +207,13 @@ fun ThreadScreen(screen: Screen.Thread) {
                     ReplyTarget(note, onClear = if (replyTo != null && note.id != focus?.id) ({ replyTo = null }) else null)
                 }
                 AttachedImages(attached) { attached.remove(it) }
+                invoice?.let { AttachedInvoice(it) { invoice = null } }
                 Row(
                     Modifier.fillMaxWidth().padding(8.dp).navigationBarsPadding(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    AttachImageButton { attached += it }
+                    AttachMenuButton(!sending, { attached += it }, onVoice = { recording = true }, onInvoice = { invoicing = true })
                     NoteField(draft, str(R.string.add_a_comment), Modifier.weight(1f).focusRequester(field), maxLines = 4)
                     FilledIconButton(
                         onClick = {
@@ -214,21 +221,45 @@ fun ThreadScreen(screen: Screen.Thread) {
                             sending = true
                             scope.act(nav) {
                                 try {
-                                    core.reply(parent, draft.finalText(core::mentionRelays), attached.toList())
+                                    core.reply(parent, withInvoice(draft.finalText(core::mentionRelays), invoice), attached.toList())
                                     draft.clear()
                                     attached.clear()
+                                    invoice = null
                                     replyTo = null
                                 } finally {
                                     sending = false
                                 }
                             }
                         },
-                        enabled = (draft.value.text.isNotBlank() || attached.isNotEmpty()) && !sending,
+                        enabled = (draft.value.text.isNotBlank() || attached.isNotEmpty() || invoice != null) && !sending,
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.Send, str(R.string.send))
                     }
                 }
               }
+            }
+        }
+    }
+    if (invoicing) {
+        InvoiceSheet({ invoicing = false }) {
+            invoicing = false
+            invoice = it
+        }
+    }
+    // A voice reply (NIP-A0) goes out on its own; anything typed stays in the box.
+    if (recording) {
+        VoiceRecorderSheet(onDismiss = { recording = false }) { voice ->
+            recording = false
+            val parent = target ?: return@VoiceRecorderSheet
+            sending = true
+            scope.act(nav) {
+                try {
+                    core.replyVoice(parent, voice.bytes, voice.seconds, voice.waveform)
+                    replyTo = null
+                    nav.say(str(R.string.voice_message_posted))
+                } finally {
+                    sending = false
+                }
             }
         }
     }
@@ -280,6 +311,8 @@ fun ComposeScreen(quoteId: String?) {
     val attached = remember { mutableStateListOf<Upload>() }
     var poll by remember { mutableStateOf<PollDraft?>(null) }
     var recording by remember { mutableStateOf(false) }
+    var invoice by remember { mutableStateOf<Invoice?>(null) }
+    var invoicing by remember { mutableStateOf(false) }
     val text = draft.value.text
     if (quoteId == null) {
         // Saved as it is typed, so leaving the screen or the app loses nothing.
@@ -297,37 +330,13 @@ fun ComposeScreen(quoteId: String?) {
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         BackBar(if (quoteId == null) str(R.string.new_note) else str(R.string.quote_note)) {
-            if (poll == null) AttachImageButton { attached += it }
-            if (quoteId == null && poll == null) {
-                IconButton({ recording = true }, enabled = !sending) { Icon(Icons.Rounded.Mic, str(R.string.record_a_voice_message)) }
-            }
-            if (quoteId == null) {
-                IconButton(
-                    {
-                        poll = if (poll == null) PollDraft() else null
-                        attached.clear()
-                    },
-                    colors = if (poll != null) IconButtonDefaults.filledTonalIconButtonColors() else IconButtonDefaults.iconButtonColors(),
-                ) {
-                    Icon(Icons.Rounded.Poll, if (poll != null) str(R.string.remove_poll) else str(R.string.add_a_poll))
-                }
-                IconButton(
-                    {
-                        sensitive = !sensitive
-                        nav.say(if (sensitive) str(R.string.marked_as_sensitive_content) else str(R.string.no_longer_marked_as_sensitive))
-                    },
-                    colors = if (sensitive) IconButtonDefaults.filledTonalIconButtonColors() else IconButtonDefaults.iconButtonColors(),
-                ) {
-                    Icon(Icons.Rounded.VisibilityOff, if (sensitive) str(R.string.sensitive_content_on) else str(R.string.sensitive_content_off))
-                }
-            }
             androidx.compose.material3.Button(
                 onClick = {
                     sending = true
                     scope.act(nav) {
                         try {
                             val target = quoted
-                            val body = draft.finalText(core::mentionRelays)
+                            val body = withInvoice(draft.finalText(core::mentionRelays), invoice)
                             val building = poll
                             if (building != null) {
                                 core.postPoll(body, building.filled, building.multiple, building.days?.let { nowSeconds() + it * 86400L })
@@ -343,7 +352,7 @@ fun ComposeScreen(quoteId: String?) {
                     }
                 },
                 enabled = !sending && (quoteId == null || quoted != null) &&
-                    (poll?.let { text.isNotBlank() && it.filled.size >= 2 } ?: (text.isNotBlank() || attached.isNotEmpty())),
+                    (poll?.let { text.isNotBlank() && it.filled.size >= 2 } ?: (text.isNotBlank() || attached.isNotEmpty() || invoice != null)),
                 modifier = Modifier.padding(end = 8.dp),
             ) { Text(if (sending) str(R.string.posting_2) else str(R.string.post)) }
         }
@@ -363,17 +372,55 @@ fun ComposeScreen(quoteId: String?) {
                 }
             }
         }
+        if (invoicing) {
+            InvoiceSheet({ invoicing = false }) {
+                invoicing = false
+                invoice = it
+            }
+        }
         poll?.let { PollEditor(it) }
         AttachedImages(attached) { attached.remove(it) }
+        invoice?.let { AttachedInvoice(it) { invoice = null } }
         quoted?.let {
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceBright,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = PageGutter, vertical = 8.dp).navigationBarsPadding(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PageGutter, vertical = 8.dp),
             ) {
                 Column(Modifier.padding(14.dp)) {
                     Text(core.displayName(it.pubkey), style = MaterialTheme.typography.labelLarge)
                     NoteBody(it, inQuote = true)
+                }
+            }
+        }
+        // Down here, just above the keyboard, as the top bar has no room for all of them.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).navigationBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
+            if (poll == null) AttachImageButton { attached += it }
+            if (quoteId == null && poll == null) {
+                IconButton({ recording = true }, enabled = !sending) { Icon(Icons.Rounded.Mic, str(R.string.record_a_voice_message)) }
+            }
+            if (poll == null) {
+                IconButton({ invoicing = true }, enabled = !sending) { Icon(Icons.Rounded.Bolt, str(R.string.add_an_invoice)) }
+            }
+            if (quoteId == null) {
+                IconButton(
+                    {
+                        poll = if (poll == null) PollDraft() else null
+                        attached.clear()
+                        invoice = null
+                    },
+                    colors = if (poll != null) IconButtonDefaults.filledTonalIconButtonColors() else IconButtonDefaults.iconButtonColors(),
+                ) {
+                    Icon(Icons.Rounded.Poll, if (poll != null) str(R.string.remove_poll) else str(R.string.add_a_poll))
+                }
+                IconButton(
+                    {
+                        sensitive = !sensitive
+                        nav.say(if (sensitive) str(R.string.marked_as_sensitive_content) else str(R.string.no_longer_marked_as_sensitive))
+                    },
+                    colors = if (sensitive) IconButtonDefaults.filledTonalIconButtonColors() else IconButtonDefaults.iconButtonColors(),
+                ) {
+                    Icon(Icons.Rounded.VisibilityOff, if (sensitive) str(R.string.sensitive_content_on) else str(R.string.sensitive_content_off))
                 }
             }
         }

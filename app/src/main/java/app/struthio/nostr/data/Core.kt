@@ -69,6 +69,7 @@ import app.struthio.nostr.core.pollTags
 import app.struthio.nostr.core.reactionGlyph
 import app.struthio.nostr.core.customGlyph
 import app.struthio.nostr.core.replyTags
+import app.struthio.nostr.core.commentTags
 import app.struthio.nostr.core.subjectOf
 import app.struthio.nostr.core.AppHandler
 import app.struthio.nostr.core.parseHandler
@@ -1361,6 +1362,13 @@ class Core(
         val upload = media.upload(bytes, "audio/mp4")
         val tags = listOf(voiceImeta(upload.url, upload.sha256, upload.size, seconds, waveform))
         return publish(Draft(author(), nowSeconds(), Kind.VOICE, tags, upload.url))
+    }
+
+    /** Answers a post with a recorded voice message (NIP-A0, tagged as NIP-22 says). */
+    suspend fun replyVoice(parent: Event, bytes: ByteArray, seconds: Int, waveform: List<Int>): Event {
+        val upload = media.upload(bytes, "audio/mp4")
+        val tags = commentTags(parent, hintFor(parent.id)) + listOf(voiceImeta(upload.url, upload.sha256, upload.size, seconds, waveform))
+        return publish(Draft(author(), nowSeconds(), Kind.VOICE_REPLY, tags, upload.url))
     }
 
     /** Quotes a post in a new note (NIP-18). */
