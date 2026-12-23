@@ -77,6 +77,7 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
@@ -224,6 +225,7 @@ fun SettingsScreen() {
     var trustFilter by remember { mutableStateOf(core.trustFilterEnabled()) }
     var linkPreviews by remember { mutableStateOf(core.linkPreviewsEnabled()) }
     var videoEmbeds by remember { mutableStateOf(core.videoEmbedsEnabled()) }
+    var threadAlerts by remember { mutableStateOf(core.threadAlertsEnabled()) }
     var editingServers by remember { mutableStateOf(false) }
     var revealed by remember { mutableStateOf<String?>(null) }
     var confirmReveal by remember { mutableStateOf(false) }
@@ -294,6 +296,12 @@ fun SettingsScreen() {
             Group(
                 str(R.string.notifications),
                 { SettingRow(it, Icons.Rounded.Notifications, str(R.string.check_for_activity), intervalLabel(interval)) { pickingInterval = true } },
+                {
+                    SwitchRow(it, Icons.Rounded.Forum, str(R.string.replies_to_other_people), str(R.string.replies_to_other_people_summary), threadAlerts) { on ->
+                        threadAlerts = on
+                        core.setThreadAlerts(on)
+                    }
+                },
             )
             Group(
                 str(R.string.feeds),

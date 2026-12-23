@@ -19,7 +19,7 @@ const val SETTINGS_D = "zino/settings"
 const val FOLLOWED_LISTS = "followed_lists"
 
 /** Settings shared between devices, by their name in the account's preferences. */
-private val SYNCED_FLAGS = listOf("link_previews", "video_embeds", "trust_filter")
+private val SYNCED_FLAGS = listOf("link_previews", "video_embeds", "trust_filter", "thread_alerts")
 
 /** The shared settings that are set on this phone, as JSON. Unset ones are left out, so defaults stay defaults. */
 fun packSettings(prefs: SharedPreferences): String {

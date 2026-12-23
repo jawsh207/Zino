@@ -26,7 +26,7 @@ import app.struthio.nostr.core.fileFromJson
 import app.struthio.nostr.core.fileToJson
 import app.struthio.nostr.core.glimpseOf
 import app.struthio.nostr.core.namesPerson
-import app.struthio.nostr.core.parentAddress
+import app.struthio.nostr.core.parentAddresses
 import app.struthio.nostr.core.parseTags
 import app.struthio.nostr.core.parseZapReceipt
 import app.struthio.nostr.core.reactionGlyph
@@ -125,6 +125,14 @@ data class Alert(
                 else -> Tie.THREAD
             }
         }
+
+    /**
+     * True for a tag on something that isn't to you: a reply to someone else, or a post that only
+     * tags you. A reply to nobody known isn't counted, as it may be to you.
+     */
+    val aside: Boolean
+        get() = event.kind in setOf(Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY) &&
+            (tie == Tie.TAG || (answeredAuthor != null && (tie == Tie.THREAD || tie == Tie.YOUR_THREAD)))
 
     /** Whose post a reply answers, if that's known. */
     val answeredAuthor: String? get() = post?.pubkey ?: threadRef(event).parentAuthor
@@ -695,8 +703,8 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
             Kind.REACTION, Kind.REPOST, Kind.GENERIC_REPOST, Kind.ZAP_RECEIPT -> e.tags.values("e").lastOrNull()
             else -> threadRef(e).parent
         }
-        return id?.let(::event) ?: parentAddress(e)?.split(':', limit = 3)?.takeIf { it.size == 3 }?.let { (kind, author, d) ->
-            kind.toIntOrNull()?.let { address(it, author, d) }
+        return id?.let(::event) ?: parentAddresses(e).firstNotNullOfOrNull { named ->
+            named.split(':', limit = 3).takeIf { it.size == 3 }?.let { (kind, author, d) -> kind.toIntOrNull()?.let { address(it, author, d) } }
         }
     }
 

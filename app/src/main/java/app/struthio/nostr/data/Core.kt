@@ -94,7 +94,8 @@ import app.struthio.nostr.core.secureRandom
 import app.struthio.nostr.core.sha256
 import app.struthio.nostr.core.stripEmoji
 import app.struthio.nostr.core.tagsToJson
-import app.struthio.nostr.core.parentAddress
+import app.struthio.nostr.core.parentAddresses
+import app.struthio.nostr.core.takenOverAddress
 import app.struthio.nostr.core.threadRef
 import app.struthio.nostr.core.trustedNetwork
 import app.struthio.nostr.core.value
@@ -497,8 +498,14 @@ class Core(
     /** Like, reply, boost and zap counts for these posts, without anything muted. */
     internal fun countsOf(ids: List<String>): Map<String, Stats> = store.stats(ids, me, muted.value, ::uncounted)
 
-    /** Your notifications, newest first, without anything muted. */
-    fun visibleAlerts(me: String, limit: Int): List<Alert> = store.alerts(me, muted.value, limit).filterNot { mutedContent(it.event) || mutedThread(it.event) }
+    /** Your notifications, newest first, without anything muted, and without replies to other people if those are off. */
+    fun visibleAlerts(me: String, limit: Int): List<Alert> {
+        val all = threadAlertsEnabled()
+        // Busy threads can be most of the list, so more is read when they're left out.
+        return store.alerts(me, muted.value, if (all) limit else limit * 3)
+            .filterNot { mutedContent(it.event) || mutedThread(it.event) || (!all && it.aside) }
+            .take(limit)
+    }
 
     /**
      * Adds or removes a muted word or hashtag ([name] is "word" or "t") on the newest mute list on
@@ -1976,7 +1983,7 @@ class Core(
             val hints = threadHints(current)
             val found = if (next.count { it == ':' } >= 2) {
                 // A comment naming its root only by address: find that article or video first.
-                fetchAddress(next, hints)
+                fetchAddress(next, hints) ?: takenOverAddress(current, next)?.let { fetchAddress(it, hints) }
             } else {
                 names += next
                 fetchEvent(next, hints, ref.rootAuthor)
@@ -1988,7 +1995,11 @@ class Core(
             rootEvent = found
             root = id
         }
-        val address = rootEvent?.takeIf { Kind.isAddressable(it.kind) }?.let(::addressOf)
+        // The address found, and the one the comment has if the listing was taken over since.
+        val addresses = listOfNotNull(
+            rootEvent?.takeIf { Kind.isAddressable(it.kind) }?.let(::addressOf),
+            event.tags.value("A")?.takeIf { event.kind in Kind.COMMENTS },
+        ).distinct()
         val relays = threadHints(event).mapNotNull(::normalizeRelay) + readRelays() + DEFAULT_RELAYS +
             relaysOf(event.pubkey)?.write.orEmpty() + relaysOf(event.pubkey)?.read.orEmpty()
         pool.query(
@@ -1996,7 +2007,7 @@ class Core(
             listOfNotNull(
                 Filter(kinds = listOf(Kind.NOTE), tags = mapOf("e" to names.toList()), limit = 300),
                 Filter(kinds = Kind.COMMENTS.toList(), tags = mapOf("E" to names.toList()), limit = 300),
-                address?.let { Filter(kinds = Kind.COMMENTS.toList(), tags = mapOf("A" to listOf(it)), limit = 300) },
+                addresses.takeIf { it.isNotEmpty() }?.let { Filter(kinds = Kind.COMMENTS.toList(), tags = mapOf("A" to it), limit = 300) },
             ),
             onEvent = ::ingest,
         )
@@ -2004,7 +2015,7 @@ class Core(
         if (ref.parent != null && store.subject(event) == null) {
             val hints = threadHints(event)
             val found = if (Hex.isKey(ref.parent)) fetchEvent(ref.parent, hints, ref.parentAuthor) else null
-            if (found == null) parentAddress(event)?.let { fetchAddress(it, hints) }
+            if (found == null) parentAddresses(event).firstNotNullOfOrNull { fetchAddress(it, hints) }
         }
         root
     }
@@ -2253,6 +2264,16 @@ class Core(
     fun setVideoEmbeds(on: Boolean) {
         prefs.edit().putBoolean("video_embeds", on).apply()
         settingsChanged()
+    }
+
+    /** Whether replies to other people in threads you're in are notifications too. */
+    fun threadAlertsEnabled() = prefs.getBoolean("thread_alerts", true)
+
+    /** Turns notifications for replies to other people on or off. The ones already there follow. */
+    fun setThreadAlerts(on: Boolean) {
+        prefs.edit().putBoolean("thread_alerts", on).apply()
+        settingsChanged()
+        changes.tryEmit(Unit)
     }
 
     /** The amount a zap starts at, in sats. */

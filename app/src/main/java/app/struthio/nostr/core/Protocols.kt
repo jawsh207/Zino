@@ -49,11 +49,27 @@ fun namesPerson(content: String, pubkey: String): Boolean =
 fun parentAddress(event: Event): String? = if (event.kind == Kind.NOTE) null else event.tags.value("a")
 
 /**
+ * The same app listing under the account the comment says it's by (`P`, or `p`), when its address has
+ * another key. An app can be listed first by someone else and then taken over by its developer; the
+ * old listing goes, and comments still written with its address would answer nothing.
+ */
+fun takenOverAddress(event: Event, address: String): String? {
+    val (kind, author, d) = address.split(':', limit = 3).takeIf { it.size == 3 } ?: return null
+    val owner = event.tags.value("P") ?: event.tags.value("p")
+    if (event.kind !in Kind.COMMENTS || kind != Kind.APP_LISTING.toString() || owner == author || !Hex.isKey(owner)) return null
+    return "$kind:$owner:$d"
+}
+
+/** Every address the post an event is about may have, likeliest first. */
+fun parentAddresses(event: Event): List<String> =
+    parentAddress(event)?.let { listOfNotNull(it, takenOverAddress(event, it)) }.orEmpty()
+
+/**
  * True if [reply] answers [post]. An addressable post gets a new id with each edit, so a comment may
  * name one that's gone; its address stays the same.
  */
 fun answers(reply: Event, post: Event): Boolean =
-    threadRef(reply).parent == post.id || (Kind.isAddressable(post.kind) && addressOf(post) == parentAddress(reply))
+    threadRef(reply).parent == post.id || (Kind.isAddressable(post.kind) && addressOf(post) in parentAddresses(reply))
 
 /**
  * A thread in reading order: each reply under what it answers, with how deep it sits. Every event

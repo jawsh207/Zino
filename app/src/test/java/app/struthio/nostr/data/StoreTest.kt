@@ -8,6 +8,7 @@ import app.struthio.nostr.core.Kind
 import app.struthio.nostr.core.LocalSigner
 import app.struthio.nostr.core.Nip19
 import app.struthio.nostr.core.answers
+import app.struthio.nostr.core.takenOverAddress
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -175,6 +176,21 @@ class StoreTest {
     }
 
     @Test
+    fun aListingTakenOverByItsDeveloperIsStillFound() {
+        val listing = event(alice, Kind.APP_LISTING, 100, "A launcher", listOf(listOf("d", "app.loom"), listOf("name", "Loom")))
+        // The address has the key of whoever listed the app first; P says whose it is.
+        val old = "${Kind.APP_LISTING}:${bob.pubkey}:app.loom"
+        val people = listOf(listOf("P", alice.pubkey), listOf("p", alice.pubkey))
+        val comment = event(bob, Kind.COMMENT, 110, "hi", listOf(listOf("A", old), listOf("a", old)) + people)
+        insert(listing, comment)
+        assertEquals(listing.id, store.subject(comment)?.id)
+        assertTrue(answers(comment, listing))
+        // Only listings change hands like this: an article under another key is another article.
+        val article = "${Kind.ARTICLE}:${bob.pubkey}:x"
+        assertNull(takenOverAddress(event(bob, Kind.COMMENT, 120, "hi", listOf(listOf("A", article)) + people), article))
+    }
+
+    @Test
     fun aTagAloneIsNotAMention() {
         val carol = LocalSigner(Keys.generate())
         val root = event(carol, Kind.NOTE, 100, "start")
@@ -188,7 +204,9 @@ class StoreTest {
             event(bob, Kind.NOTE, 124, "look", listOf(listOf("q", mine.id), listOf("p", alice.pubkey))),
             event(bob, Kind.NOTE, 125, "hello all", listOf(listOf("p", alice.pubkey))),
         )
-        val ties = store.alerts(alice.pubkey, emptySet(), 10).associate { it.event.content.take(9) to it.tie }
+        val alerts = store.alerts(alice.pubkey, emptySet(), 10)
+        assertEquals(setOf("for carol", "hello all"), alerts.filter { it.aside }.map { it.event.content }.toSet())
+        val ties = alerts.associate { it.event.content.take(9) to it.tie }
         assertEquals(
             mapOf("hello all" to Tie.TAG, "look" to Tie.QUOTE, "for alice" to Tie.REPLY, "ask nostr" to Tie.MENTION, "for carol" to Tie.THREAD),
             ties,

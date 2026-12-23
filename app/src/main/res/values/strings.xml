@@ -49,6 +49,8 @@
     <string name="cancel">Cancel</string>
     <string name="cancel_reply">Cancel reply</string>
     <string name="change_status">Change status</string>
+    <string name="replies_to_other_people">Replies to other people</string>
+    <string name="replies_to_other_people_summary">Notifies you when someone answers another person in a thread you\'re in, or only tags you. Replies to you, mentions and quotes always show</string>
     <string name="check_for_activity">Check for activity</string>
     <string name="checking">Checking…</string>
     <string name="choose_a_strong_password_nobody_can">Choose a strong password. Nobody can recover it for you, and without it this backup can\'t be opened.</string>
