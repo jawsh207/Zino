@@ -25,8 +25,9 @@ async def ask(url, *filters):
     return out, said
 
 async def main():
-    m = re.search(r"npub1[a-z0-9]+|(?<=pubkey: )[0-9a-f]{64}", open("zapstore.yaml").read()).group(0)
-    pk = key(m) if m.startswith("npub") else m
+    found, said = await ask("wss://relay.zapstore.dev", {"kinds": [32267], "#d": ["app.struthio.nostr"], "limit": 5})
+    print("ZINO LISTING", [(e["pubkey"], e["created_at"]) for e in found], said)
+    pk = found[0]["pubkey"]
     print("publisher", pk)
     urls = ["wss://relay.zapstore.dev", "wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://relay.ditto.pub"]
     addresses = set()
