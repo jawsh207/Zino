@@ -247,10 +247,11 @@ fun ThreadScreen(screen: Screen.Thread) {
                         },
                         // Everything here is already on screen, so a tap picks what to reply to rather
                         // than opening the same thread again, one more back gesture each time.
-                        onClick = {
+                        // An article is only a summary here, so that opens to be read.
+                        onClick = if (event.kind == Kind.ARTICLE && event.id != screen.id) ({ nav.push(Screen.Thread(event.id)) }) else ({
                             replyTo = if (event.id == focus?.id) null else event
                             field.requestFocus()
-                        },
+                        }),
                         top = if (missing || (depth > 0 && parent != null)) {
                             {
                                 ReplyLine(above?.let { list.getOrNull(it)?.first?.pubkey } ?: threadRef(event).parentAuthor) {

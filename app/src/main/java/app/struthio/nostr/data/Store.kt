@@ -25,6 +25,7 @@ import app.struthio.nostr.core.summarizeInvoices
 import app.struthio.nostr.core.fileFromJson
 import app.struthio.nostr.core.fileToJson
 import app.struthio.nostr.core.glimpseOf
+import app.struthio.nostr.core.namesPerson
 import app.struthio.nostr.core.parentAddress
 import app.struthio.nostr.core.parseTags
 import app.struthio.nostr.core.parseZapReceipt
@@ -74,10 +75,27 @@ data class DmReaction(val id: String, val target: String, val sender: String, va
 data class Room(val key: String, val members: List<String>, val last: Dm, val subject: String? = null)
 
 /**
- * Something that happened to you: a reply, mention, reaction, boost or zap, and who did it. [post] is
- * what it's about, if that's stored, and [me] whose notification it is.
+ * Why a note or comment tags you: it answers you, names you in its text, quotes you, is somewhere in
+ * a thread you started or are part of, or only has your tag. Apps tag everyone in a conversation on
+ * each reply, so a tag alone doesn't mean you were mentioned.
  */
-data class Alert(val event: Event, val actor: String, val msats: Long, val comment: String, val me: String, val post: Event? = null) {
+enum class Tie { REPLY, MENTION, QUOTE, YOUR_THREAD, THREAD, TAG }
+
+/**
+ * Something that happened to you: a reply, mention, reaction, boost or zap, and who did it. [post] is
+ * what it's about, if that's stored, and [me] whose notification it is. For replies, [rootAuthor] is
+ * who started the thread, if that's stored, and [quotesMe] is true if a post of yours is quoted.
+ */
+data class Alert(
+    val event: Event,
+    val actor: String,
+    val msats: Long,
+    val comment: String,
+    val me: String,
+    val post: Event? = null,
+    val rootAuthor: String? = null,
+    val quotesMe: Boolean = false,
+) {
     /** The note to open for this alert. */
     val target: String?
         get() = when (event.kind) {
@@ -94,18 +112,31 @@ data class Alert(val event: Event, val actor: String, val msats: Long, val comme
         else -> replyHeadline(name)
     }
 
-    /** Says whether a note or comment answers you, is elsewhere in your thread, or only names you. */
-    private fun replyHeadline(name: String): String {
-        val ref = threadRef(event)
-        val answered = post?.pubkey ?: ref.parentAuthor
-        return when {
-            answered == me -> str(R.string.x_replied_to_you, name)
-            ref.parent == null -> str(R.string.x_mentioned_you, name)
-            // Some apps don't say whose post they answer; until it's stored there's no telling.
-            answered == null -> str(R.string.x_replied_or_mentioned_you, name)
-            ref.rootAuthor == me -> str(R.string.x_replied_in_your_thread, name)
-            else -> str(R.string.x_mentioned_you, name)
+    /** How a note or comment that tags you has to do with you. */
+    val tie: Tie
+        get() {
+            val ref = threadRef(event)
+            return when {
+                answeredAuthor == me -> Tie.REPLY
+                namesPerson(event.content, me) -> Tie.MENTION
+                quotesMe -> Tie.QUOTE
+                ref.parent == null -> Tie.TAG
+                (rootAuthor ?: ref.rootAuthor) == me -> Tie.YOUR_THREAD
+                else -> Tie.THREAD
+            }
         }
+
+    /** Whose post a reply answers, if that's known. */
+    val answeredAuthor: String? get() = post?.pubkey ?: threadRef(event).parentAuthor
+
+    /** The title for a note or comment. */
+    private fun replyHeadline(name: String): String = when (tie) {
+        Tie.REPLY -> str(R.string.x_replied_to_you, name)
+        Tie.MENTION -> str(R.string.x_mentioned_you, name)
+        Tie.QUOTE -> str(R.string.x_quoted_your_post, name)
+        Tie.TAG -> str(R.string.x_tagged_you, name)
+        Tie.YOUR_THREAD -> str(R.string.x_replied_in_your_thread, name)
+        Tie.THREAD -> str(R.string.x_replied_in_a_thread_you_re_in, name)
     }
 
     /** A few words of your post this is about. */
@@ -648,7 +679,14 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
                 out += Alert(e, e.pubkey, 0, "", me)
             }
         }
-        return out.map { it.copy(post = subject(it.event)) }
+        return out.map {
+            val quoted = it.event.tags.filter { tag -> tag.size > 1 && tag[0] == "q" }
+            it.copy(
+                post = subject(it.event),
+                rootAuthor = threadRef(it.event).root?.let(::event)?.pubkey,
+                quotesMe = quoted.any { tag -> tag.getOrNull(3) == me || event(tag[1])?.pubkey == me || tag[1].split(':').getOrNull(1) == me },
+            )
+        }
     }
 
     /** The post a reply answers, or a reaction, boost or zap is for, if it's stored. */

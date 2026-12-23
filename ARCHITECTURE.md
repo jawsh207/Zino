@@ -126,7 +126,7 @@ Kinds Zino doesn't draw itself (anything outside `Kind.DRAWN`) show their `alt` 
 
 **Comment counts** are the replies under a post at any depth, as its thread shows them (`Store.stats`): replies hidden by a mute aren't counted, nor are likes and boosts from muted people, and the counts are worked out again when a mute changes. Some apps name only the post they answer, not the one that started the thread. `Store.thread` follows those replies down, and `Core.loadThread` follows them up to find the start. `threadOrder` in `core/Protocols.kt` puts every reply somewhere, even when what it answers is hidden or hasn't arrived.
 
-**Opening a reply** shows what it answers above it, whatever kind that is: an app listing or anything else Zino doesn't draw gets its name, description and Open in another app. `Core.storedThread` adds that post even when a comment names an older version of it, going by its address. The view starts at the answered post, and the opened reply is marked in the unread colour for a few seconds. When the post can't be found, the reply says so and offers Retry.
+**Opening a reply** shows what it answers above it, whatever kind that is: an app listing or anything else Zino doesn't draw gets its name, description and Open in another app. `Core.storedThread` adds that post even when a comment names an older version of it, going by its address. The view starts at the answered post, and the opened reply is marked in the unread colour for a few seconds. When the post can't be found, the reply says so and offers Retry. Long posts are cut with Show more under them (`FoldedText` in `ui/Note.kt`), as a tap in a thread picks a post to reply to.
 
 Payment addresses (NIP-A3, kind 10133) show as chips on a profile, read by `core/Payments.kt`. Tapping one shows the whole address, to copy or open in another app; Zino doesn't pay them itself. Yours are edited with the rest of your profile, and only what you added or removed changes on the newest copy from your relays.
 
@@ -184,6 +184,8 @@ An invoice can also go out in a post or reply. `InvoiceSheet` in `ui/Invoice.kt`
 Zap receipts only count after they're checked against the key of the lightning service that issued them.
 
 ## Notifications
+
+**What each says.** Apps tag everyone in a conversation on every reply, so a tag alone isn't a mention. `Alert.tie` in `data/Store.kt` tells apart a reply to you, your name in the text, a quote of your post, a reply elsewhere in a thread you started or are in (shown with who it answers), and a bare tag.
 
 Zino uses no push service. `data/Notifier.kt` asks Android's JobScheduler to run a short check every so often (15 minutes by default). There's one job for the whole app, set to the most frequent interval any signed-in account wants; each account skips runs that come sooner than its own setting, and an account with checks off is never checked. Each check runs `Core.backgroundCheck`:
 

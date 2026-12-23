@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import app.struthio.nostr.core.Kind
 import app.struthio.nostr.core.emojiMap
 import app.struthio.nostr.data.Alert
+import app.struthio.nostr.data.Tie
 
 /** The notifications list, with a button to mark everything read. */
 @Composable
@@ -61,7 +62,7 @@ fun AlertsScreen() {
     }
 }
 
-/** One notification: who did what, what they wrote, which post of yours it's about, and when. Tapping opens the post. */
+/** One notification: who did what, what they wrote, which post it's about, and when. Tapping opens the post. */
 @Composable
 private fun AlertRow(alert: Alert, unread: Boolean, shape: Shape) {
     val core = LocalCore.current
@@ -78,7 +79,10 @@ private fun AlertRow(alert: Alert, unread: Boolean, shape: Shape) {
     }
     val headline = alert.headline(name)
     val detail = alert.detail
-    val about = alert.about
+    // Which post of yours it's about, or who a reply in a shared thread is talking to.
+    val other = alert.answeredAuthor?.takeIf { alert.tie == Tie.THREAD || alert.tie == Tie.YOUR_THREAD }
+    LaunchedEffect(other) { other?.let(core::wantProfile) }
+    val about = other?.let { str(R.string.replying_to_x, core.displayName(it)) } ?: alert.about?.let { str(R.string.your_post_x, it) }
     val target = alert.target
     CardRow(shape, {
             core.readAlert(e.id)
@@ -93,7 +97,7 @@ private fun AlertRow(alert: Alert, unread: Boolean, shape: Shape) {
                     EmojiText(detail, emojiMap(e.tags), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = if (unread) FontWeight.Bold else null)
                 }
                 about?.let {
-                    Text(str(R.string.your_post_x, it), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }),

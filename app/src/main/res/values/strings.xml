@@ -293,7 +293,11 @@
     <string name="x_replied_to_you">%1$s replied to you</string>
     <string name="x_replied_in_your_thread">%1$s replied in your thread</string>
     <string name="x_mentioned_you">%1$s mentioned you</string>
-    <string name="x_replied_or_mentioned_you">%1$s replied or mentioned you</string>
+    <string name="x_replied_in_a_thread_you_re_in">%1$s replied in a thread you\'re in</string>
+    <string name="x_quoted_your_post">%1$s quoted your post</string>
+    <string name="x_tagged_you">%1$s tagged you in a post</string>
+    <string name="show_more">Show more</string>
+    <string name="show_less">Show less</string>
     <string name="your_post_x">Your post: %1$s</string>
     <string name="loading_the_post_this_answers">Loading the post this answers…</string>
     <string name="couldn_t_load_the_post_this_answers">Couldn\'t load the post this answers.</string>

@@ -41,6 +41,10 @@ fun threadRef(event: Event): ThreadRef {
     return ThreadRef(eTags.first()[1], eTags.last()[1])
 }
 
+/** True if a post's text names this person, by a nostr: link (NIP-27) or a bare npub, as some apps write. */
+fun namesPerson(content: String, pubkey: String): Boolean =
+    parseContent(content).any { it is Part.Mention && (it.entity as? Entity.Profile)?.pubkey == pubkey } || Nip19.npub(pubkey) in content
+
 /** The address of the article, app listing or other addressable post a comment, reaction or boost is about, if it names one. */
 fun parentAddress(event: Event): String? = if (event.kind == Kind.NOTE) null else event.tags.value("a")
 

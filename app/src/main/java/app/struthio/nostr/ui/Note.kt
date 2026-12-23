@@ -54,6 +54,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.contentColorFor
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -253,6 +255,43 @@ private class Body(
     val unknownLinks: List<String>,
 )
 
+/**
+ * Text cut to [limit] lines, with Show more under it when that leaves something out. In a thread a
+ * tap on a post picks it to reply to, so this is the way to read the rest.
+ */
+@Composable
+private fun FoldedText(
+    text: AnnotatedString,
+    limit: Int,
+    id: String,
+    modifier: Modifier,
+    style: TextStyle,
+    color: Color,
+    foldable: Boolean = true,
+    inlineContent: Map<String, InlineTextContent> = emptyMap(),
+) {
+    var open by rememberSaveable(id) { mutableStateOf(false) }
+    var cut by remember(id) { mutableStateOf(false) }
+    Text(
+        text,
+        modifier = modifier,
+        style = style,
+        color = color,
+        maxLines = if (open) Int.MAX_VALUE else limit,
+        overflow = TextOverflow.Ellipsis,
+        inlineContent = inlineContent,
+        onTextLayout = { if (!open) cut = it.hasVisualOverflow },
+    )
+    if (foldable && (open || cut)) {
+        Text(
+            str(if (open) R.string.show_less else R.string.show_more),
+            Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(vertical = 8.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
 /** A post's content, hidden behind a button when it has a content warning (NIP-36). */
 @Composable
 fun NoteBody(event: Event, detail: Boolean = false, inQuote: Boolean = false) {
@@ -302,8 +341,8 @@ private fun OtherKind(event: Event, inQuote: Boolean) {
     var choosing by remember(event.id) { mutableStateOf(false) }
     val title = labelOf(event)
     val about = event.tags.value("alt")?.takeIf { it.isNotBlank() }
-        ?: event.tags.value("summary")?.takeIf { it.isNotBlank() }
-        ?: event.content.trim().takeIf { it.isNotEmpty() && !it.startsWith("{") }
+        ?: listOfNotNull(event.tags.value("summary"), event.content.takeUnless { it.trimStart().startsWith("{") })
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n\n").takeIf { it.isNotEmpty() }
         ?: str(R.string.a_kind_x_event, event.kind)
     if (title != null) {
         Text(
@@ -314,13 +353,14 @@ private fun OtherKind(event: Event, inQuote: Boolean) {
             overflow = TextOverflow.Ellipsis,
         )
     }
-    Text(
-        about,
+    FoldedText(
+        AnnotatedString(about),
+        limit = if (inQuote) 3 else 8,
+        id = event.id,
         modifier = Modifier.padding(top = if (inQuote || title != null) 4.dp else 12.dp),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = if (inQuote) 3 else 8,
-        overflow = TextOverflow.Ellipsis,
+        foldable = !inQuote,
     )
     if (inQuote) return
     OutlinedButton({ choosing = true }, Modifier.padding(top = 8.dp)) { Text(str(R.string.open_in_another_app)) }
@@ -389,14 +429,17 @@ private fun HighlightBody(event: Event, detail: Boolean, inQuote: Boolean) {
     }
     Row(Modifier.padding(top = if (inQuote) 6.dp else 12.dp).height(IntrinsicSize.Min)) {
         Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.primary))
-        Text(
-            highlight.text,
-            modifier = Modifier.padding(start = 12.dp),
-            style = style.copy(fontStyle = FontStyle.Italic),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = if (detail) Int.MAX_VALUE else if (inQuote) 4 else 10,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(Modifier.padding(start = 12.dp)) {
+            FoldedText(
+                AnnotatedString(highlight.text),
+                limit = if (detail) Int.MAX_VALUE else if (inQuote) 4 else 10,
+                id = event.id,
+                modifier = Modifier,
+                style = style.copy(fontStyle = FontStyle.Italic),
+                color = MaterialTheme.colorScheme.onSurface,
+                foldable = !inQuote,
+            )
+        }
     }
     if (inQuote) return
     val source = highlight.source
@@ -466,13 +509,14 @@ private fun NoteContent(event: Event, detail: Boolean, inQuote: Boolean) {
     }
     val trimmed = text.length > 0 && text.text.isNotBlank()
     if (trimmed) {
-        Text(
+        FoldedText(
             if (text.text.endsWith("\n\n")) text.subSequence(0, text.length - 2) else text,
+            limit = if (detail) Int.MAX_VALUE else if (inQuote) 5 else if (titled) 4 else 16,
+            id = event.id,
             modifier = Modifier.padding(top = if (inQuote) 4.dp else 12.dp),
             style = if (inQuote) TextStyle(fontSize = 14.sp, lineHeight = 20.sp) else TextStyle(fontSize = 15.sp, lineHeight = 22.sp),
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = if (detail) Int.MAX_VALUE else if (inQuote) 5 else if (titled) 4 else 16,
-            overflow = TextOverflow.Ellipsis,
+            foldable = !inQuote,
             inlineContent = emojiImages(body.emoji),
         )
     } else {

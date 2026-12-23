@@ -6,6 +6,7 @@ import app.struthio.nostr.core.Event
 import app.struthio.nostr.core.Keys
 import app.struthio.nostr.core.Kind
 import app.struthio.nostr.core.LocalSigner
+import app.struthio.nostr.core.Nip19
 import app.struthio.nostr.core.answers
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -171,6 +172,27 @@ class StoreTest {
         assertEquals(1, alerts.size)
         assertEquals(bob.pubkey, alerts[0].actor)
         assertTrue(store.alerts(alice.pubkey, setOf(bob.pubkey), 10).isEmpty())
+    }
+
+    @Test
+    fun aTagAloneIsNotAMention() {
+        val carol = LocalSigner(Keys.generate())
+        val root = event(carol, Kind.NOTE, 100, "start")
+        val mine = event(alice, Kind.NOTE, 110, "hi", listOf(listOf("e", root.id, "", "root")))
+        val tags = listOf(listOf("e", root.id, "", "root"), listOf("p", carol.pubkey), listOf("p", alice.pubkey))
+        insert(
+            root, mine,
+            event(bob, Kind.NOTE, 121, "for carol", tags),
+            event(bob, Kind.NOTE, 122, "ask nostr:${Nip19.npub(alice.pubkey)}", tags),
+            event(bob, Kind.NOTE, 123, "for alice", tags + listOf(listOf("e", mine.id, "", "reply"))),
+            event(bob, Kind.NOTE, 124, "look", listOf(listOf("q", mine.id), listOf("p", alice.pubkey))),
+            event(bob, Kind.NOTE, 125, "hello all", listOf(listOf("p", alice.pubkey))),
+        )
+        val ties = store.alerts(alice.pubkey, emptySet(), 10).associate { it.event.content.take(9) to it.tie }
+        assertEquals(
+            mapOf("hello all" to Tie.TAG, "look" to Tie.QUOTE, "for alice" to Tie.REPLY, "ask nostr" to Tie.MENTION, "for carol" to Tie.THREAD),
+            ties,
+        )
     }
 
     @Test
