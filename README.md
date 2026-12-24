@@ -147,13 +147,14 @@ release. It needs a signer app that holds your Nostr key, such as Amber or nsec.
 2. Here, under **Settings › Secrets and variables › Actions**, add it as a secret named
    `SIGN_WITH`. The same link works for every app and every run.
 3. Open **Actions › Zapstore publish › Run workflow**, give your `npub` and run it. Keep the
-   signer open: it asks you to approve the connection, then each signature, within about 30
-   seconds each.
+   signer open: it asks you to approve the connection, within three minutes, then each
+   signature.
 
 The first run also claims the app for your key, signing Zapstore's claim with the release key
 from this repository's secrets; the key never leaves the run. A claim lasts about two years.
 The run builds Zapstore's own publishing tool, zsp, with one added file
-(`.github/zapstore/ci_proof_signer.go`) that does that signing. The listing shows on zapstore.dev a few minutes
+(`.github/zapstore/ci_proof_signer.go`) that does that signing. A small patch beside it
+(`zsp-signer.patch`) keeps a relay that is down from blocking the request to your signer. The listing shows on zapstore.dev a few minutes
 after a run. **Dry run** checks everything (listing, APK, claim) without a signer and sends
 nothing.
 

@@ -279,7 +279,8 @@ Releases also go to Zapstore, the Nostr app store, by hand from the Actions tab.
 publishing tool with one added file, `.github/zapstore/ci_proof_signer.go`, which signs the app's
 claim with the release key from the repository's secrets, and publishes the newest release
 signed through a bunker (the `SIGN_WITH` secret). `.github/workflows/zapstore-claim.yml` signs
-a claim message from zapstore.dev on its own. See the README's Zapstore section.
+a claim message from zapstore.dev on its own. `.github/zapstore/zsp-signer.patch` keeps a
+relay that is down from blocking the request to the signer. See the README's Zapstore section.
 
 The store pictures are taken by the Screenshots workflow (`.github/workflows/screenshots.yml`),
 run by hand: it walks through the app on an emulator (`scripts/screenshots.sh`, signed in read-only with a public npub, so nothing is published) and pushes the pictures to the
