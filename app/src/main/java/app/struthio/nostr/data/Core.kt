@@ -284,6 +284,16 @@ class Core(
     private val nip05Slots = Semaphore(4)
 
     /**
+     * Relays keep only so many requests open, and feeds need some, so lookups for cards take turns.
+     * Names and counts each have their own, so slow counts can't hold up names.
+     */
+    private val profileSlots = Semaphore(2)
+    private val statsSlots = Semaphore(2)
+
+    /** Held while events are stored and then taken up, so an older list can't be taken up after a newer one. */
+    private val takingUp = Any()
+
+    /**
      * Asks Android whether there's a network right now and tells the relays. Network news can go
      * missing while the app sits in the background (Android holds back callbacks to apps it has
      * frozen), which could leave the relays thinking they're offline, and feeds with nothing new,
@@ -350,8 +360,11 @@ class Core(
             waiting.value = store.outgoingCount()
             ready.complete(Unit)
             store.prune(me, CACHE_EVENTS, saved = bookmarks.value)
-            val known = me?.let { store.rooms(it) }.orEmpty().flatMap { it.members } + followedListAddresses(prefs).map { it.split(':')[1] }
-            store.pruneStrangers(me, CACHE_STRANGERS, known, bookmarks.value)
+            // Without an account there's no telling whose lists are whose.
+            me?.let { mine ->
+                val known = store.rooms(mine).flatMap { it.members } + followedListAddresses(prefs).map { it.split(':')[1] }
+                store.pruneStrangers(mine, CACHE_STRANGERS, known, bookmarks.value)
+            }
             Http.trimCache(previewDir, PREVIEW_CACHE_BYTES)
             Http.trimCache(relayInfoDir, RELAY_INFO_CACHE_BYTES)
             Http.trimCache(imageDir, IMAGE_CACHE_BYTES)
@@ -369,8 +382,9 @@ class Core(
             batch += incoming.receive()
             while (batch.size < 256) batch += incoming.tryReceive().getOrNull() ?: break
             try {
-                val added = store.insert(batch.filterNot { (e, _) -> e.isExpired() || e.pubkey in muted.value })
-                added.forEach(::onNewEvent)
+                val added = synchronized(takingUp) {
+                    store.insert(batch.filterNot { (e, _) -> e.isExpired() || e.pubkey in muted.value }).onEach(::onNewEvent)
+                }
                 if (added.isNotEmpty()) changes.tryEmit(Unit)
             } catch (e: android.database.SQLException) {
                 // One unstorable batch must not stop everything after it.
@@ -405,8 +419,7 @@ class Core(
      */
     private fun storeNow(event: Event, relay: String) {
         try {
-            val added = store.insert(listOf(event to relay))
-            added.forEach(::onNewEvent)
+            val added = synchronized(takingUp) { store.insert(listOf(event to relay)).onEach(::onNewEvent) }
             if (added.isNotEmpty()) changes.tryEmit(Unit)
         } catch (e: android.database.SQLException) {
             ingest(event, relay)
@@ -717,11 +730,13 @@ class Core(
 
     /** Asks the lookup relays for people's profiles and relay lists. */
     private suspend fun fetchProfiles(pubkeys: List<String>) = pubkeys.chunked(200).forEach { chunk ->
-        pool.query(
-            (lookupRelays() + DEFAULT_RELAYS).toSet(),
-            listOf(Filter(authors = chunk, kinds = listOf(Kind.METADATA, Kind.RELAYS))),
-            onEvent = ::ingest,
-        )
+        profileSlots.withPermit {
+            pool.query(
+                (lookupRelays() + DEFAULT_RELAYS).toSet(),
+                listOf(Filter(authors = chunk, kinds = listOf(Kind.METADATA, Kind.RELAYS))),
+                onEvent = ::ingest,
+            )
+        }
     }
 
     /** A person's relay list, from memory or the database. */
@@ -793,14 +808,16 @@ class Core(
 
     /** Asks relays for the replies, reactions, boosts and zaps on these posts, then counts again. */
     private suspend fun fetchStats(ids: List<String>) = ids.chunked(60).forEach { chunk ->
-        pool.query(
-            readRelays().take(2).toSet() + DEFAULT_RELAYS,
-            listOf(
-                Filter(kinds = STAT_KINDS, tags = mapOf("e" to chunk), limit = 600),
-                Filter(kinds = listOf(Kind.NOTE), tags = mapOf("q" to chunk), limit = 100),
-            ),
-            onEvent = ::ingest,
-        )
+        statsSlots.withPermit {
+            pool.query(
+                readRelays().take(2).toSet() + DEFAULT_RELAYS,
+                listOf(
+                    Filter(kinds = STAT_KINDS, tags = mapOf("e" to chunk), limit = 600),
+                    Filter(kinds = listOf(Kind.NOTE), tags = mapOf("q" to chunk), limit = 100),
+                ),
+                onEvent = ::ingest,
+            )
+        }
         delay(120)
         refreshStats(chunk)
         resolveProviders(chunk)
@@ -1991,7 +2008,7 @@ class Core(
             AppLog.add("opened a message")
             openedAt[wrap.id] = sentAt
             store.addWrap(wrap.id, wrap.createdAt)
-            prefs.edit().putLong("dm_since", maxOf(prefs.getLong("dm_since", 0L), minOf(wrap.createdAt, now))).apply()
+            prefs.edit().putLong("dm_since", minOf(maxOf(prefs.getLong("dm_since", 0L), wrap.createdAt), now)).apply()
             return rumor.pubkey
         } catch (e: IllegalStateException) {
             AppLog.add("could not open a message: ${e.message}")
@@ -2034,7 +2051,12 @@ class Core(
             dmLookups[pubkey]?.takeIf { nowSeconds() - it.at < DM_RELAYS_KEEP_S }
                 ?: RelayLookup(nowSeconds(), scope.async { findDmRelays(pubkey) }).also { dmLookups[pubkey] = it }
         }
-        return lookup.relays.await()
+        try {
+            return lookup.relays.await()
+        } finally {
+            // One that failed isn't an answer to keep for an hour.
+            if (lookup.relays.isCancelled) synchronized(dmLookups) { if (dmLookups[pubkey] === lookup) dmLookups.remove(pubkey) }
+        }
     }
 
     /** Looks someone's messaging relays up on their relays and the lookup relays, falling back on what's stored. */

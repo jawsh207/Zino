@@ -466,8 +466,10 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
 
     /** Stored events with these ids, in no particular order. */
     fun eventsById(ids: Collection<String>): List<Event> {
-        if (ids.isEmpty()) return emptyList()
-        return events("SELECT $COLUMNS FROM events WHERE id IN (${ids.joinToString(",") { "?" }})", ids.toTypedArray())
+        // In parts, as a query takes only so many arguments and one event's tags can name thousands of posts.
+        return ids.chunked(900).flatMap { part ->
+            events("SELECT $COLUMNS FROM events WHERE id IN (${part.joinToString(",") { "?" }})", part.toTypedArray())
+        }
     }
 
     /**
@@ -1005,7 +1007,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
      * articles by people you don't follow go, longest stored first. They're fetched again if needed.
      * Yours, those by [spare], like the people you chat with, and [saved] posts stay.
      */
-    fun pruneStrangers(me: String?, keep: Int, spare: Collection<String> = emptyList(), saved: Collection<String> = emptyList()) {
+    fun pruneStrangers(me: String, keep: Int, spare: Collection<String> = emptyList(), saved: Collection<String> = emptyList()) {
         /** A condition leaving out these keys. They're written into the query, so only real ones get in. */
         fun without(column: String, keys: Collection<String>) =
             keys.filter(Hex::isKey).let { if (it.isEmpty()) "" else it.joinToString("','", " AND $column NOT IN ('", "')") }
@@ -1013,9 +1015,9 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
             without("pubkey", spare) + without("id", saved)
         val db = writableDatabase
         // Rows are numbered as they're stored, so the number says how long ago that was.
-        val last = db.rawQuery("SELECT rowid FROM events WHERE $stranger ORDER BY rowid DESC LIMIT 1 OFFSET ?", arrayOf(me ?: "", keep.toString()))
+        val last = db.rawQuery("SELECT rowid FROM events WHERE $stranger ORDER BY rowid DESC LIMIT 1 OFFSET ?", arrayOf(me, keep.toString()))
             .use { if (it.moveToFirst()) it.getLong(0) else return }
-        val args = arrayOf(me ?: "", last.toString())
+        val args = arrayOf(me, last.toString())
         db.beginTransaction()
         try {
             db.execSQL("DELETE FROM refs WHERE id IN (SELECT id FROM events WHERE $stranger AND rowid <= ?)", args)

@@ -71,32 +71,42 @@ class Feed(private val core: Core, private val source: FeedSource) {
      * What one relay has sent of this feed. Up to [top] nothing is missing; [oldest] is how far back
      * the answer now coming in reaches, until the relay is done and new posts arrive live.
      */
-    private class Stream(var top: Long?) {
+    internal class Stream(var top: Long?) {
         var oldest: Long? = null
         var live = false
-        var complete = false
+
+        /** What the relay said about whether it sent everything (NIP-67), if anything. */
+        var hint: Completeness? = null
+        private var count = 0
 
         /** A request went out: what follows is its answer, not live posts. */
         fun asked() = synchronized(this) {
             live = false
             oldest = null
+            count = 0
         }
 
         /** Notes a post's time. */
         fun saw(createdAt: Long) = synchronized(this) {
-            if (live) top = maxOf(top ?: 0L, minOf(createdAt, nowSeconds())) else oldest = minOf(oldest ?: createdAt, createdAt)
+            if (live) {
+                top = maxOf(top ?: 0L, minOf(createdAt, nowSeconds()))
+            } else {
+                oldest = minOf(oldest ?: createdAt, createdAt)
+                count++
+            }
         }
 
         /** The answer is complete. Returns the time it reaches back to and [top], if posts between them may be missing. */
         fun answered(): Pair<Long, Long>? = synchronized(this) {
             val from = oldest
             val to = top
-            val missing = from != null && to != null && from > to && !complete
+            val missing = from != null && to != null && from > to && cutShort(count, hint)
             live = true
             oldest = null
             top = nowSeconds()
-            // A relay's word that it sent everything is about this answer only.
-            complete = false
+            // A relay's word on that is about this answer only.
+            hint = null
+            count = 0
             if (missing) from!! to to!! else null
         }
     }
@@ -267,11 +277,9 @@ class Feed(private val core: Core, private val source: FeedSource) {
                         rememberSynced()
                     },
                     onHint = { url, hint ->
-                        if (hint == Completeness.FINISHED) {
-                            stream.complete = true
-                            // Only a request without a start time covers everything the relay has.
-                            if (newest == null) exhausted += url to group.orEmpty()
-                        }
+                        stream.hint = hint
+                        // Only a request without a start time covers everything the relay has.
+                        if (newest == null && hint == Completeness.FINISHED) exhausted += url to group.orEmpty()
                     },
                     onSent = { stream.asked() },
                     onEvent = { event, url ->
@@ -375,13 +383,15 @@ class Feed(private val core: Core, private val source: FeedSource) {
     /** Asks for the next page of a gap, and closes it once the relay has nothing more in it. */
     private suspend fun fill(gap: Gap) {
         val oldest = java.util.concurrent.atomic.AtomicLong(gap.from)
+        val count = java.util.concurrent.atomic.AtomicInteger()
         val page = core.pool.page(gap.relay, filterFor(gap.authors, gap.downTo, gap.from), 5000) { event, relay ->
+            count.incrementAndGet()
             oldest.accumulateAndGet(event.createdAt) { a, b -> minOf(a, b) }
             receive(event, relay)
         }
         // No answer: it stays open, to be tried again.
         if (!page.answered) return
-        if (page.hint == Completeness.FINISHED || oldest.get() >= gap.from || oldest.get() <= gap.downTo) gaps -= gap else gap.from = oldest.get()
+        if (!cutShort(count.get(), page.hint) || oldest.get() >= gap.from || oldest.get() <= gap.downTo) gaps -= gap else gap.from = oldest.get()
     }
 
     /** Loads older posts when you near the end: from the database first, then from relays. */
@@ -476,7 +486,18 @@ class Feed(private val core: Core, private val source: FeedSource) {
         flush()
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * True if an answer of [count] posts may have been cut short: the relay says so, or it's about
+         * as many as were asked for. Fewer is all there is; a few less than a full page may be ones
+         * that were dropped as invalid.
+         */
+        fun cutShort(count: Int, hint: Completeness?): Boolean = when (hint) {
+            Completeness.FINISHED -> false
+            Completeness.MORE -> true
+            null -> count >= PAGE * 4 / 5
+        }
+
         const val PAGE = 50
         /** How far ahead of ours another phone's clock may run. */
         const val CLOCK_SLACK_S = 15 * 60L

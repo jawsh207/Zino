@@ -344,9 +344,12 @@ class Wallet(private val core: Core) {
         } catch (e: PaymentUnknown) {
             throw e
         } catch (e: UserError) {
-            unsure.remove(purpose)
             // The earlier try did work: the wallet won't pay the same invoice again.
-            if (earlier == invoice && ALREADY_PAID.containsMatchIn(e.message.orEmpty())) return
+            val worked = earlier == invoice && ALREADY_PAID.containsMatchIn(e.message.orEmpty())
+            // A refused second try says nothing about the first, which may still be on its way. So the
+            // invoice is kept, and used again next time, rather than a new one that could pay twice.
+            if (worked || earlier != invoice) unsure.remove(purpose)
+            if (worked) return
             throw e
         }
         unsure.remove(purpose)

@@ -455,4 +455,14 @@ class StoreTest {
         assertEquals("Bob reacted \uD83D\uDC9C", store.alerts(alice.pubkey, emptySet(), 10).single().headline("Bob"))
         assertEquals("Lightning invoice for 5 sats", app.struthio.nostr.core.words("Lightning invoice for %1\$s", "5 sats"))
     }
+
+    @Test
+    fun aNotificationNamingThousandsOfPostsIsShown() {
+        val quoted = List(3_000) { listOf("q", "%064x".format(it + 1)) }
+        val mine = event(alice, Kind.NOTE, 50, "mine")
+        insert(mine, *Array(12) { n -> event(bob, Kind.NOTE, 100L + n, "look", listOf(listOf("p", alice.pubkey), listOf("q", mine.id)) + quoted.map { listOf("q", "$n" + it[1].drop("$n".length)) }) })
+        val alerts = store.alerts(alice.pubkey, emptySet(), 20)
+        assertEquals(12, alerts.size)
+        assertTrue(alerts.all { it.quotesMe })
+    }
 }
