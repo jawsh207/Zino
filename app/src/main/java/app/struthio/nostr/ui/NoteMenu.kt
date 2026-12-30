@@ -268,8 +268,9 @@ fun NoteMenu(event: Event) {
                     reporting = false
                     scope.act(nav) {
                         core.report(event, type)
-                        if (mute) core.setMuted(event.pubkey, true)
+                        // Said first: the report is out even if the mute can't be saved.
                         nav.say(str(R.string.report_sent))
+                        if (mute) core.setMuted(event.pubkey, true)
                     }
                 }) { Text(str(R.string.report)) }
             },

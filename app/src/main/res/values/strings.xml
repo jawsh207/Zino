@@ -245,6 +245,7 @@
     <string name="play_on_x">Play on %1$s</string>
     <string name="play_video">Play video</string>
     <string name="pause_video">Pause video</string>
+    <string name="this_list_uses_an_old_format">This list has private entries in an old format, so Zino will not change it. Save it again in an app that uses the new format first.</string>
     <string name="video_back">Back 10 seconds</string>
     <string name="video_forward">Forward 10 seconds</string>
     <string name="plays_youtube_peertube_invidious_piped_and">Plays YouTube, PeerTube, Invidious, Piped and similar videos in notes. Nothing loads until you tap play, then that site can see your IP address and what you watch</string>
@@ -446,6 +447,7 @@
     <string name="your_feed_and_the_notes_you">Your feed and the notes you post. Two to four works best.</string>
     <string name="your_follow_list_has_not_been">Your follow list has not been found yet, so following now could replace it. Run the account check in Settings.</string>
     <string name="your_key_stays_in_a_signer">Your key stays in a signer like nsec.app or a bunker of your own. Zino asks it to sign over Nostr relays, encrypted.</string>
+    <string name="your_mute_list_uses_an_old_format">Your mute list has private entries in an old format, so Zino will not change it. Save it again in an app that uses the new format first.</string>
     <string name="your_name">Your name</string>
     <string name="your_private_key">Your private key</string>
     <string name="your_profile_has_not_been_found">Your profile has not been found yet, so saving now could replace it. Run the account check in Settings.</string>

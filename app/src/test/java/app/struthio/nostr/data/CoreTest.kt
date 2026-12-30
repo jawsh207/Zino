@@ -1,5 +1,6 @@
 package app.struthio.nostr.data
 
+import app.struthio.nostr.R
 import app.struthio.nostr.core.Draft
 import app.struthio.nostr.core.Keys
 import app.struthio.nostr.core.Kind
@@ -12,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -168,5 +170,17 @@ class CoreTest {
         assertEquals("""[["e","$gone"],["p","$kept"],["e","$kept"]]""", bob.nip44Decrypt(words, bob.pubkey))
         // Nothing to take out: the encrypted part isn't written again.
         assertEquals(private, core.withoutMutes(list, "e") { it == "c".repeat(64) }.second)
+    }
+
+    @Test
+    fun aListWithOldEncryptionIsNotChanged() = runBlocking {
+        val why = R.string.your_mute_list_uses_an_old_format
+        val old = bob.signNow(Draft(bob.pubkey, nowSeconds(), Kind.MUTES, emptyList(), "c2VjcmV0?iv=dmVjdG9y"))
+        assertThrows(UserError::class.java) { core.refuseOldFormat(old, why) }
+        // Current encryption, no private part and no list at all are fine.
+        val private = bob.nip44Encrypt("""[["word","spoiler"]]""", bob.pubkey)
+        core.refuseOldFormat(bob.signNow(Draft(bob.pubkey, nowSeconds(), Kind.MUTES, emptyList(), private)), why)
+        core.refuseOldFormat(bob.signNow(Draft(bob.pubkey, nowSeconds(), Kind.MUTES, emptyList(), "")), why)
+        core.refuseOldFormat(null, why)
     }
 }

@@ -516,8 +516,7 @@ class Core(
         val term = value.trim().removePrefix(if (name == "t") "#" else "").lowercase()
         if (term.isEmpty()) return
         val me = author()
-        if (!latestFromRelays(me, Kind.MUTES)) throw UserError(str(R.string.could_not_reach_your_relays_try))
-        val current = store.latest(me, Kind.MUTES)
+        val current = newestMutes(me)
         // Compared the way applyMutes reads them, as other apps may write "#Art" or stray spaces.
         val same = { value: String -> value.trim().removePrefix(if (name == "t") "#" else "").lowercase() == term }
         if (mute) {
@@ -1315,9 +1314,7 @@ class Core(
         val me = active.pubkey
         if (!latestFromRelays(me, Kind.BOOKMARKS)) throw UserError(str(R.string.could_not_reach_your_relays_try))
         val current = store.latest(me, Kind.BOOKMARKS)
-        if (current != null && current.content.contains("?iv=")) {
-            throw UserError(str(R.string.your_bookmarks_use_an_old_format))
-        }
+        refuseOldFormat(current, R.string.your_bookmarks_use_an_old_format)
         val items = ArrayList<List<String>>()
         if (current != null && current.content.isNotBlank()) {
             val list = org.json.JSONArray(active.nip44Decrypt(current.content, me, background = false))
@@ -1553,6 +1550,21 @@ class Core(
         return answered.any { it in own }
     }
 
+    /** Your newest mute list, ready to be changed. Null if you have none. */
+    private suspend fun newestMutes(me: String): Event? {
+        if (!latestFromRelays(me, Kind.MUTES)) throw UserError(str(R.string.could_not_reach_your_relays_try))
+        return store.latest(me, Kind.MUTES).also { refuseOldFormat(it, R.string.your_mute_list_uses_an_old_format) }
+    }
+
+    /**
+     * Stops a change to a list whose private part is in the old NIP-04 form ("?iv="), saying [why].
+     * Zino can't read that part, so writing the list again would either lose it or publish the
+     * deprecated format once more.
+     */
+    internal fun refuseOldFormat(list: Event?, why: Int) {
+        if (list != null && "?iv=" in list.content) throw UserError(str(why))
+    }
+
     /** True when a missing list really means the account has none, so writing one loses nothing. */
     private fun safeToStartList(): Boolean =
         prefs.getBoolean("account_created_here", false) || prefs.getBoolean("confirmed_no_follow_list", false)
@@ -1582,8 +1594,7 @@ class Core(
      */
     suspend fun setMuted(pubkey: String, mute: Boolean) {
         val me = author()
-        if (!latestFromRelays(me, Kind.MUTES)) throw UserError(str(R.string.could_not_reach_your_relays_try))
-        val current = store.latest(me, Kind.MUTES)
+        val current = newestMutes(me)
         if (mute) {
             publish(Draft(me, nowSeconds(), Kind.MUTES, withEntry(current?.tags.orEmpty(), "p", pubkey, true), current?.content ?: ""))
         } else if (current != null) {
@@ -1600,8 +1611,7 @@ class Core(
      */
     suspend fun muteThread(event: Event) = followsLock.withLock {
         val me = author()
-        if (!latestFromRelays(me, Kind.MUTES)) throw UserError(str(R.string.could_not_reach_your_relays_try))
-        val current = store.latest(me, Kind.MUTES)
+        val current = newestMutes(me)
         val root = threadRef(event).root?.takeIf(Hex::isKey) ?: event.id
         publish(Draft(me, nowSeconds(), Kind.MUTES, withEntry(current?.tags.orEmpty(), "e", root, true), current?.content ?: ""))
         mutedThreads.value += root
@@ -1611,8 +1621,7 @@ class Core(
     /** Unmutes threads, starting from the newest mute list on your relays. */
     suspend fun unmuteThreads(ids: Set<String>) = followsLock.withLock {
         val me = author()
-        if (!latestFromRelays(me, Kind.MUTES)) throw UserError(str(R.string.could_not_reach_your_relays_try))
-        store.latest(me, Kind.MUTES)?.let { current ->
+        newestMutes(me)?.let { current ->
             val (tags, content) = withoutMutes(current, "e") { it in ids }
             publish(Draft(me, nowSeconds(), Kind.MUTES, tags, content))
         }
@@ -1623,13 +1632,13 @@ class Core(
     /**
      * A mute list's public tags and encrypted content without the entries named [name] whose value
      * matches, taken out of both since other apps often mute privately. The content is only written
-     * again if it held one, and the old NIP-04 form ("?iv="), which Zino doesn't read, is left as it is.
+     * again if it held one. Lists in the old NIP-04 form never get here (`refuseOldFormat`).
      */
     internal suspend fun withoutMutes(list: Event, name: String, matches: (String) -> Boolean): Pair<Tags, String> {
         val active = signer.value ?: throw UserError(str(R.string.sign_in_first))
         val unwanted = { tag: List<String> -> tag.size >= 2 && tag[0] == name && matches(tag[1]) }
         val tags = list.tags.filterNot(unwanted)
-        if (list.content.isBlank() || "?iv=" in list.content) return tags to list.content
+        if (list.content.isBlank()) return tags to list.content
         val items = parseTags(org.json.JSONArray(active.nip44Decrypt(list.content, active.pubkey, background = false)))
         if (items.none(unwanted)) return tags to list.content
         return tags to active.nip44Encrypt(tagsToJson(items.filterNot(unwanted)), active.pubkey)
@@ -2384,7 +2393,8 @@ class Core(
 
     /**
      * Changes the public tags of one of your sets, starting from its newest copy so nothing added
-     * on another device is lost. Its private part goes along untouched.
+     * on another device is lost. Its private part goes along untouched, unless it's in the old
+     * NIP-04 form, which stops the change.
      */
     private suspend fun editSet(kind: Int, d: String, change: (Tags) -> Tags) {
         listsLock.withLock {
@@ -2392,6 +2402,7 @@ class Core(
             val current = fetchAddress(kind, mine, d) ?: throw UserError(str(R.string.could_not_reach_your_relays_try))
             val tags = change(current.tags)
             if (tags != current.tags) {
+                refuseOldFormat(current, R.string.this_list_uses_an_old_format)
                 // Two changes in the same second would tie, and relays might keep the older one.
                 publish(Draft(mine, maxOf(nowSeconds(), current.createdAt + 1), kind, tags, current.content))
                 delay(150)
@@ -2499,6 +2510,7 @@ class Core(
         if (value.isEmpty()) return
         if (!latestFromRelays(mine, Kind.INTERESTS)) throw UserError(str(R.string.could_not_reach_your_relays_try))
         val current = store.latest(mine, Kind.INTERESTS)
+        refuseOldFormat(current, R.string.this_list_uses_an_old_format)
         publish(Draft(mine, maxOf(nowSeconds(), (current?.createdAt ?: 0L) + 1), Kind.INTERESTS, withEntry(current?.tags.orEmpty(), "t", value, follow), current?.content.orEmpty()))
         delay(150)
         refreshLists()
