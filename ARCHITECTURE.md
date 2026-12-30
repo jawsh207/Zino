@@ -149,7 +149,7 @@ When a post, reaction, vote or message can't reach any relay for now, `Core.publ
 - every two minutes while the app is open and something is waiting,
 - and during each background notification check.
 
-If an event still can't go and no relay is connected, it stops there, since the phone is likely offline. If other relays are connected, only that event waits and the rest go ahead. Events that relays refuse outright are dropped, and so is anything still unsent after three days. The exact same signed event is sent each time, so a relay that got an earlier try keeps only one copy.
+If an event still can't go and no relay is connected, it stops there, since the phone is likely offline. If other relays are connected, only that event waits and the rest go ahead. A reply or reaction sent this way also goes to the inboxes of the people it tags, and stays in the table until it has. Events that relays refuse outright are dropped, and so is anything still unsent after three days. The exact same signed event is sent each time, so a relay that got an earlier try keeps only one copy.
 
 ## Private messages
 

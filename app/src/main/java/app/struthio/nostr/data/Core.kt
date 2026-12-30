@@ -110,6 +110,7 @@ import app.struthio.nostr.net.Http
 import app.struthio.nostr.net.RelayPool
 import app.struthio.nostr.net.RelayStats
 import app.struthio.nostr.net.Subscription
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -746,14 +747,14 @@ class Core(
         }
 
     /** Fetches relay lists for people whose lists aren't stored yet. */
-    private suspend fun ensureRelayLists(pubkeys: Collection<String>) {
+    private suspend fun ensureRelayLists(pubkeys: Collection<String>, via: RelayPool = pool) {
         val known = store.latestOfKind(pubkeys, Kind.RELAYS)
         synchronized(relayLists) { known.forEach { relayLists[it.pubkey] = parseRelayList(it) } }
         val missing = pubkeys.toSet() - known.map { it.pubkey }.toSet()
         coroutineScope {
             missing.chunked(MAX_AUTHORS).map { chunk ->
                 async {
-                    pool.query(lookupRelays().toSet(), listOf(Filter(authors = chunk, kinds = listOf(Kind.RELAYS))), 4_000) { e, relay ->
+                    via.query(lookupRelays().toSet(), listOf(Filter(authors = chunk, kinds = listOf(Kind.RELAYS))), 4_000) { e, relay ->
                         synchronized(relayLists) { relayLists[e.pubkey] = parseRelayList(e) }
                         ingest(e, relay)
                     }
@@ -1374,8 +1375,7 @@ class Core(
             storeNow(event, own.first())
             false
         }
-        val tagged = draft.tags.values("p").distinct().filter(Hex::isKey).take(20)
-        if (!queued && tagged.isNotEmpty() && draft.kind in Kind.ADDRESSED) scope.launch { runCatching { reachTagged(event, tagged, own) } }
+        if (!queued) scope.launch { runCatching { reachTagged(event, own) } }
         return event
     }
 
@@ -1397,7 +1397,8 @@ class Core(
      * Tries again to send everything waiting, through [via]. When an event still can't go and no
      * relay is connected, the phone is likely still offline, so it stops there. When others are
      * connected, only that event's relays are down, so it waits and the rest go ahead. Events
-     * relays refuse outright are dropped, and so is anything still unsent after a few days.
+     * relays refuse outright are dropped, and so is anything still unsent after a few days. A reply
+     * that goes out then also goes to the inboxes of the people it tags, as it would have right away.
      */
     suspend fun sendWaiting(via: RelayPool = pool) {
         if (!sendingWaiting.tryLock()) return
@@ -1405,14 +1406,26 @@ class Core(
             val stale = store.dropOutgoingBefore(nowSeconds() - OUTBOX_KEEP_S)
             if (stale > 0) AppLog.add("gave up on $stale events that could not be sent")
             var sent = 0
-            for ((event, relays) in store.outgoing()) {
-                val result = via.publishFirst(event, relays)
-                if (!result.ok && result.retryable) {
-                    // One dead relay mustn't hold up everything behind it for days.
-                    if (via.anyLive) continue else break
+            coroutineScope {
+                for ((event, relays) in store.outgoing()) {
+                    val result = via.publishFirst(event, relays)
+                    if (!result.ok && result.retryable) {
+                        // One dead relay mustn't hold up everything behind it for days.
+                        if (via.anyLive) continue else break
+                    }
+                    if (!result.ok) {
+                        AppLog.add("dropped waiting kind ${event.kind}: ${result.message}")
+                        store.removeOutgoing(event.id)
+                        continue
+                    }
+                    sent++
+                    // Alongside the rest, as inboxes can be slow. It's only done with once those have had
+                    // it too: a background check cut off before that sends the same event again.
+                    launch {
+                        runCatching { reachTagged(event, relays, via) }.onFailure { if (it is CancellationException) throw it }
+                        store.removeOutgoing(event.id)
+                    }
                 }
-                store.removeOutgoing(event.id)
-                if (result.ok) sent++ else AppLog.add("dropped waiting kind ${event.kind}: ${result.message}")
             }
             val left = store.outgoingCount()
             waiting.value = left
@@ -1432,14 +1445,23 @@ class Core(
      * Sends a post to the inboxes of people it mentions, so they see it even if they don't read
      * your relays.
      */
-    private suspend fun reachTagged(event: Event, tagged: List<String>, sent: Set<String>) {
-        ensureRelayLists(tagged)
-        val inboxes = (tagged.flatMap { relaysOf(it)?.read.orEmpty().take(3) }.toSet() - sent).take(MAX_PUBLISH_RELAYS).toSet()
-        val took = pool.publish(event, inboxes).filterValues { it.ok }.keys
+    private suspend fun reachTagged(event: Event, sent: Set<String>, via: RelayPool = pool) {
+        val tagged = addressees(event)
+        if (tagged.isEmpty()) return
+        ensureRelayLists(tagged, via)
+        val took = via.publish(event, inboxesFor(event, sent)).filterValues { it.ok }.keys
         // NIP-65: help whoever reads this find us. Only where the post went in: a relay that just
         // refused it, or couldn't be reached, would only refuse or fail again.
-        if (event.kind != Kind.RELAYS && took.isNotEmpty()) store.latest(event.pubkey, Kind.RELAYS)?.let { pool.publish(it, took) }
+        if (event.kind != Kind.RELAYS && took.isNotEmpty()) store.latest(event.pubkey, Kind.RELAYS)?.let { via.publish(it, took) }
     }
+
+    /** The people a post speaks to: those it tags, unless it's a list or report that only names them. */
+    private fun addressees(event: Event): List<String> =
+        if (event.kind in Kind.ADDRESSED) event.tags.values("p").distinct().filter(Hex::isKey).take(20) else emptyList()
+
+    /** The inbox relays of the people a post speaks to, by the relay lists known here, without those it was [sent] to. */
+    internal fun inboxesFor(event: Event, sent: Set<String>): Set<String> =
+        (addressees(event).flatMap { relaysOf(it)?.read.orEmpty().take(3) }.toSet() - sent).take(MAX_PUBLISH_RELAYS).toSet()
 
     /** Shows [change] on a note at once. The real counts follow, which undoes it if sending failed. */
     private suspend fun tentatively(id: String, change: (Stats) -> Stats, send: suspend () -> Unit) {

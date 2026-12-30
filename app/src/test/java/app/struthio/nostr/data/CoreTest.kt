@@ -196,4 +196,16 @@ class CoreTest {
         assertTrue(core.store.messages(room, 10).single().createdAt <= nowSeconds())
         assertTrue(core.prefs.getLong("dm_since", 0L) <= nowSeconds())
     }
+
+    @Test
+    fun aReplyGoesToTheInboxesOfThoseItTags() {
+        val list = listOf(listOf("r", "wss://inbox.example", "read"), listOf("r", "wss://both.example"), listOf("r", "wss://outbox.example", "write"))
+        core.store.insert(listOf(bob.signNow(Draft(bob.pubkey, 1, Kind.RELAYS, list, "")) to "wss://relay.example"))
+        /** An event by Alice tagging Bob. */
+        fun tagging(kind: Int) = alice.signNow(Draft(alice.pubkey, 2, kind, listOf(listOf("p", bob.pubkey), listOf("p", "nonsense")), ""))
+        assertEquals(setOf("wss://inbox.example", "wss://both.example"), core.inboxesFor(tagging(Kind.NOTE), emptySet()))
+        assertEquals(setOf("wss://inbox.example"), core.inboxesFor(tagging(Kind.REACTION), setOf("wss://both.example")))
+        // Lists, reports and sealed messages waiting to be sent go nowhere else.
+        listOf(Kind.MUTES, Kind.FOLLOWS, Kind.REPORT, Kind.GIFT_WRAP).forEach { assertTrue(core.inboxesFor(tagging(it), emptySet()).isEmpty()) }
+    }
 }
