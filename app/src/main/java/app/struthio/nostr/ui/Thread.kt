@@ -69,6 +69,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import app.struthio.nostr.core.nowSeconds
+import app.struthio.nostr.core.isSensitive
 import app.struthio.nostr.core.summarizeInvoices
 import kotlinx.coroutines.launch
 
@@ -102,7 +103,8 @@ private fun ReplyTarget(note: Event, onClear: (() -> Unit)?) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                summarizeInvoices(note.content).replace('\n', ' '),
+                // The line under a covered post mustn't give away what's in it.
+                if (isSensitive(note) && !core.revealed.containsKey(note.id)) str(R.string.sensitive_content) else summarizeInvoices(note.content).replace('\n', ' '),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

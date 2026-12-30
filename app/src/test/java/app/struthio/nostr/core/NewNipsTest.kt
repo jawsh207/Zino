@@ -495,4 +495,13 @@ class NewNipsTest {
         assertFalse(Filter(kinds = listOf(Kind.METADATA)).matches(e))
         assertFalse(Filter(tags = mapOf("p" to listOf("d".repeat(64)))).matches(e))
     }
+
+    @Test
+    fun aContentWarningMarksAPostSensitive() {
+        val post = { tags: Tags -> Event("a".repeat(64), "b".repeat(64), 100, Kind.NOTE, tags, "text", "") }
+        // The reason is optional.
+        assertTrue(isSensitive(post(listOf(listOf("content-warning")))))
+        assertTrue(isSensitive(post(listOf(listOf("content-warning", "NSFW")))))
+        assertFalse(isSensitive(post(listOf(listOf("t", "content-warning")))))
+    }
 }

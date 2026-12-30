@@ -322,10 +322,10 @@ private fun FoldedText(
 @Composable
 fun NoteBody(event: Event, detail: Boolean = false, inQuote: Boolean = false) {
     val warning = event.tags.firstOrNull { it.firstOrNull() == "content-warning" }
-    var revealed by remember(event.id) { mutableStateOf(false) }
-    if (warning != null && !revealed) {
+    val core = LocalCore.current
+    if (warning != null && !core.revealed.containsKey(event.id)) {
         Surface(
-            onClick = { revealed = true },
+            onClick = { core.revealed[event.id] = true },
             modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,

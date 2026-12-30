@@ -31,6 +31,9 @@ fun labelOf(event: Event): String? =
 
 private val LINKS = Regex("""(?:https?://|nostr:)\S+""")
 
+/** True if a post's author marked it to be covered until someone chooses to see it (NIP-36). */
+fun isSensitive(event: Event): Boolean = event.tags.any { it.firstOrNull() == "content-warning" }
+
 /** A post in a few words, for pointing at it: its title, or its text without links. Null if that leaves nothing. */
 fun glimpseOf(event: Event): String? =
     labelOf(event) ?: event.content.takeUnless { it.startsWith("{") }

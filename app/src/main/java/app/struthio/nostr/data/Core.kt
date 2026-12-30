@@ -213,6 +213,10 @@ class Core(
     private val ready = CompletableDeferred<Unit>()
     val bookmarks = MutableStateFlow<Set<String>>(emptySet())
     val deleted = mutableStateMapOf<String, Boolean>()
+
+    /** Sensitive posts you've uncovered since the app started, so whatever else shows their text knows. */
+    val revealed = mutableStateMapOf<String, Boolean>()
+
     /** Invoices paid from here since the app started: true once paid, false while the payment is on its way. */
     val paidInvoices = mutableStateMapOf<String, Boolean>()
     private val trustedSet = MutableStateFlow<Set<String>>(emptySet())
