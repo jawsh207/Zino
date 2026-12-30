@@ -79,7 +79,7 @@ Each account on the phone has its own database, settings and secrets files (`dat
 - `dms`, `dm_reactions`: decrypted private messages and their reactions
 - `room_subjects`: the newest name of each conversation
 - `wraps`: which gift wraps were already opened, and when they were made
-- `outbox`: signed events waiting for a connection
+- `outbox`: signed events waiting for a connection, or being sent right now
 - `addresses`: which Nostr addresses (NIP-05) were checked, and when, so sites aren't asked at every start
 - `reads`: what you've already seen, for unread markers
 
@@ -144,7 +144,7 @@ Videos play in `NetVideoView` (`ui/Viewer.kt`): Android's `MediaPlayer` drawn on
 
 ## Sending without a connection
 
-When a post, reaction, vote or message can't reach any relay for now, `Core.publish` (or `deliver`, for messages) keeps the signed event in the `outbox` table and shows it in the app as if sent. A snackbar says it will go out later.
+Everything sent through `Core.publish` or `deliver` goes in the `outbox` table as soon as it's signed and comes out once a relay takes it, so closing Zino or switching account halfway doesn't lose it, and sending it again is the same event. Until it's signed, the text itself is put aside (`Core.holdText`, `sendHeld`) and goes back where it was written if Zino is closed. When a post, reaction, vote or message can't reach any relay for now, `Core.publish` (or `deliver`, for messages) keeps the signed event in the `outbox` table and shows it in the app as if sent. A snackbar says it will go out later.
 
 `Core.sendWaiting` sends what's waiting:
 - when the network comes back,

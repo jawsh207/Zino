@@ -133,12 +133,15 @@ fun FeedItem(event: Event, modifier: Modifier = Modifier, shape: Shape = Rounded
     val core = LocalCore.current
     if (core.deleted.containsKey(event.id)) return
     if (event.kind == Kind.REPOST || event.kind == Kind.GENERIC_REPOST) {
-        val inner by produceState<Event?>(repostedEvent(event), event.id) {
+        // Read once, as checking the signature again on every redraw would slow scrolling.
+        val carried = remember(event.id) { repostedEvent(event) }
+        val inner by produceState(carried, event.id) {
             if (value == null) {
                 event.tags.values("e").lastOrNull()?.let { value = core.fetchEvent(it, author = null) }
             }
         }
         val note = inner ?: return
+        if (note.isExpired() || core.deleted.containsKey(note.id)) return
         if (hiddenByMutes(note)) return
         NoteCard(note, modifier, boostedBy = event.pubkey, shape = shape)
     } else {

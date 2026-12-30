@@ -133,11 +133,11 @@ private class FeedList(private val context: Context) : RemoteViewsService.Remote
         }
         return core.store.followingFeed(MAX_ROWS * 2, nowSeconds() + 60)
             .asSequence()
-            .filterNot(core::hides)
+            .filterNot { core.hides(it) || it.isExpired() }
             .mapNotNull { event ->
                 val boost = event.kind == Kind.REPOST || event.kind == Kind.GENERIC_REPOST
                 // A boost that doesn't carry the post can't be shown without asking relays.
-                val shown = if (boost) repostedEvent(event)?.takeIf { !core.hides(it) } ?: return@mapNotNull null else event
+                val shown = if (boost) repostedEvent(event)?.takeIf { !core.hides(it) && !it.isExpired() } ?: return@mapNotNull null else event
                 val (name, picture) = person(shown.pubkey)
                 FeedRow(
                     open = "nostr:" + Nip19.note(shown.id),

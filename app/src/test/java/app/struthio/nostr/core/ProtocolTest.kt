@@ -593,6 +593,7 @@ class ProtocolTest {
         assertFalse(holdsPrivateKey(Nip19.npub(Keys.publicKey(key))))
         assertTrue(looksLikePrivateKey("nsec1qq"))
         assertTrue(looksLikePrivateKey("nostr:NSEC1abc"))
+        assertTrue(looksLikePrivateKey("mykeynsec1abc"))
         assertFalse(looksLikePrivateKey("nsec app"))
         assertFalse(looksLikePrivateKey(Nip19.npub(Keys.publicKey(key))))
     }
@@ -626,5 +627,43 @@ class ProtocolTest {
         val local = { ip: String -> Http.isLocal(java.net.InetAddress.getByName(ip)) }
         listOf("127.0.0.1", "192.168.1.1", "10.0.0.5", "172.16.0.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1").forEach { assertTrue(it, local(it)) }
         listOf("1.1.1.1", "100.128.0.1", "172.32.0.1", "2606:4700::1111").forEach { assertFalse(it, local(it)) }
+    }
+
+    @Test
+    fun aBracketStaysWhenTheLinkOpenedIt() {
+        val link = { text: String -> parseContent(text).filterIsInstance<Part.Link>().single().url }
+        val wiki = "https://en.wikipedia.org/wiki/Mercury_(planet)"
+        assertEquals(wiki, link("see $wiki."))
+        assertEquals(wiki, link("(see $wiki)"))
+        assertEquals("https://a.example/x", link("(https://a.example/x)."))
+        assertEquals("https://a.example/x", link("[https://a.example/x]"))
+        assertEquals("https://a.example/", link("https://a.example/" + ")".repeat(50_000)))
+        val inArticle = { text: String -> Markdown.inline(text).single { it.link != null }.link }
+        assertEquals(wiki, inArticle("(see $wiki)"))
+        assertEquals("https://a.example/x", inArticle("(https://a.example/x) and more"))
+    }
+
+    @Test
+    fun aReplyDoesNotTagEveryoneAgain() {
+        val people = (0 until 300).map { it.toString(16).padStart(64, '0') }
+        val post = event(Kind.NOTE, people.map { listOf("p", it) })
+        val tagged = replyTags(post, "", people[0]).second.filter { it[0] == "p" }.map { it[1] }
+        assertEquals(20, tagged.size)
+        assertTrue(post.pubkey in tagged)
+        assertFalse(people[0] in tagged)
+        assertTrue(replyTags(post, "", post.pubkey).second.none { it[0] == "p" && it[1] == post.pubkey })
+    }
+
+    @Test
+    fun aPreviewPicturesAddressIsDecoded() {
+        val html = """<meta property="og:title" content="Hi"><meta property="og:image" content="https://a.example/p?x=1&amp;copy=2">"""
+        assertEquals("https://a.example/p?x=1&copy=2", parseLinkInfo("https://a.example", html)?.image)
+    }
+
+    @Test
+    fun aPictureListedTwiceIsOnceInTheGallery() {
+        val picture = { n: Int -> listOf("imeta", "url https://a.example/$n.jpg", "alt number $n") }
+        val items = galleryMedia(event(Kind.PICTURE, listOf(picture(1), picture(2), picture(3), picture(1)), ""))
+        assertEquals(listOf("number 1", "number 2", "number 3"), items.map { it.alt })
     }
 }

@@ -241,19 +241,20 @@ enum class ProfileTab(val label: String, val empty: String) {
 }
 
 /** One picture or video in a profile's gallery. */
-data class GalleryItem(val url: String, val video: Boolean, val thumbnail: String?)
+data class GalleryItem(val url: String, val video: Boolean, val thumbnail: String?, val alt: String? = null)
 
 /** The pictures and videos someone posted in [event]: picture and video posts, and notes with media. */
 fun galleryMedia(event: Event): List<GalleryItem> = when {
-    event.kind == Kind.PICTURE -> pictures(event).map { GalleryItem(it.url, false, null) }
+    event.kind == Kind.PICTURE -> pictures(event).map { GalleryItem(it.url, false, null, it.alt) }
     event.kind in Kind.VIDEOS -> listOfNotNull(videoPost(event)?.let { GalleryItem(it.url, true, it.thumbnail) })
     event.kind == Kind.NOTE || event.kind == Kind.COMMENT -> {
         val thumbs = videoThumbnails(event)
-        noteImages(event).map { GalleryItem(it.url, false, null) } +
+        noteImages(event).map { GalleryItem(it.url, false, null, it.alt) } +
             noteVideos(event).map { GalleryItem(it, true, thumbs[it]) }
     }
     else -> emptyList()
-}
+    // The grid tells its tiles apart by address, so one listed twice would crash it.
+}.distinctBy { it.url }
 
 /** NIP-24's `website`, as a link that opens: a bare domain gets https, anything not on the web is dropped. */
 fun websiteUrl(text: String?): String? {

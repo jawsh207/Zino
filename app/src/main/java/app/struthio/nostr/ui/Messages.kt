@@ -303,12 +303,13 @@ fun ChatScreen(room: String) {
         // Taken out of the box at once, so what's typed next isn't cleared with it.
         val sent = text
         val (answered, name) = replyTo to newSubject
+        core.holdText(where, sent)
         text = ""
         replyTo = null
         newSubject = null
         core.scope.act(nav) {
             try {
-                core.sendMessage(members, sent.trim(), answered, name)
+                core.sendHeld(where) { core.sendMessage(members, sent.trim(), answered, name) }
             } catch (e: Exception) {
                 text = if (text.isBlank()) sent else "$sent\n$text"
                 if (replyTo == null) replyTo = answered

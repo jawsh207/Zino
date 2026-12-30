@@ -570,7 +570,7 @@ fun GalleryRow(row: List<Pair<Event, GalleryItem>>) {
             ) {
                 when {
                     sensitive -> Icon(Icons.Rounded.VisibilityOff, str(R.string.sensitive), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    !item.video -> NetImage(item.url, 160.dp, Modifier.fillMaxSize())
+                    !item.video -> NetImage(item.url, 160.dp, Modifier.fillMaxSize(), description = item.alt ?: str(R.string.image))
                     item.thumbnail != null -> NetImage(item.thumbnail, 160.dp, Modifier.fillMaxSize())
                     else -> {
                         val frame by produceState<android.graphics.Bitmap?>(null, item.url) {

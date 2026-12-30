@@ -17,6 +17,7 @@ object Http {
     private const val MAX_JSON = 256 * 1024
     private const val MAX_FILE = 32 * 1024 * 1024
     private const val PAGE_START = 96 * 1024
+    private val REDIRECTS = setOf(301, 302, 303, 307, 308)
 
     /** Opens an https connection with Zino's timeouts. Plain http is refused. */
     private fun open(url: String, followRedirects: Boolean): HttpURLConnection {
@@ -54,16 +55,32 @@ object Http {
         throw e
     }
 
-    /** NIP-05 forbids following redirects, so that is the caller's choice. */
-    fun json(url: String, followRedirects: Boolean = true): JSONObject =
-        JSONObject(String(fetch(open(url, followRedirects), MAX_JSON)))
+    /** Fetches JSON. */
+    fun json(url: String): JSONObject = JSONObject(String(fetch(open(url, true), MAX_JSON)))
 
     /**
      * Fails if a site's name leads to this phone or a device on its own network. Anyone can point a
      * public name there, and what Zino asks for by itself mustn't be used to reach a router or printer.
      */
-    fun requirePublic(url: String) {
+    private fun requirePublic(url: String) {
         require(InetAddress.getAllByName(URL(url).host).none(::isLocal)) { "not a public address" }
+    }
+
+    /**
+     * JSON from a site on the public internet, for what Zino asks by itself about other people.
+     * Each address it's sent on to is checked as well, up to [redirects] of them.
+     */
+    fun publicJson(url: String, redirects: Int): JSONObject {
+        var at = url
+        repeat(redirects + 1) {
+            requirePublic(at)
+            val conn = open(at, false)
+            if (conn.responseCode !in REDIRECTS) return JSONObject(String(fetch(conn, MAX_JSON)))
+            val next = conn.getHeaderField("Location")
+            conn.disconnect()
+            at = URL(URL(at), next ?: throw IOException("redirected nowhere")).toString()
+        }
+        throw IOException("redirected too often")
     }
 
     /** True for an address that isn't on the public internet: this device, the home network or a carrier's. */

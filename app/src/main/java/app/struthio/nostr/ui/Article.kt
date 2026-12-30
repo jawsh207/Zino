@@ -106,7 +106,7 @@ fun ArticleBody(event: Event) {
     }
     Column(Modifier.padding(top = 12.dp)) {
         info?.image?.let {
-            NetImage(it, 420.dp, Modifier.fillMaxWidth().aspectRatio(2f).clip(RoundedCornerShape(20.dp)))
+            NetImage(it, 420.dp, Modifier.fillMaxWidth().aspectRatio(2f).clip(RoundedCornerShape(20.dp)), description = str(R.string.image))
         }
         info?.title?.let {
             Text(
@@ -175,6 +175,7 @@ private fun MarkdownBlock(block: Markdown.Block) {
             block.url,
             420.dp,
             Modifier.padding(top = 12.dp).fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(16.dp)),
+            description = block.alt.ifBlank { str(R.string.image) },
         )
         Markdown.Block.Rule -> HorizontalDivider(Modifier.padding(vertical = 16.dp))
     }

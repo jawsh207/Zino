@@ -4,6 +4,7 @@
  */
 package app.struthio.nostr.ui
 
+import app.struthio.nostr.data.Core
 import app.struthio.nostr.str
 import app.struthio.nostr.R
 import androidx.compose.foundation.layout.Arrangement
@@ -327,6 +328,7 @@ fun ThreadScreen(screen: Screen.Thread) {
                             // Taken out of the box at once, so what's typed next isn't cleared with it.
                             val text = withInvoice(draft.finalText(core::mentionRelays), invoice)
                             val media = attached.toList()
+                            core.holdText(where, draft.stored())
                             val undo = draft.take()
                             val (answered, added) = replyTo to invoice
                             attached.clear()
@@ -334,7 +336,7 @@ fun ThreadScreen(screen: Screen.Thread) {
                             replyTo = null
                             core.scope.act(nav) {
                                 try {
-                                    core.reply(parent, text, media)
+                                    core.sendHeld(where) { core.reply(parent, text, media) }
                                 } catch (e: Exception) {
                                     undo()
                                     attached.addAll(0, media)
@@ -495,15 +497,22 @@ fun ComposeScreen(quoteId: String?) {
                     sending = true
                     posting = true
                     val written = draft.stored()
+                    val from = where ?: Core.NEW_NOTE
+                    core.holdText(from, written)
                     keepText("")
                     core.scope.act(nav) {
                         try {
                             val target = quoted
                             val body = withInvoice(draft.finalText(core::mentionRelays), invoice)
                             val building = poll
-                            if (building != null) {
-                                core.postPoll(body, building.filled, building.multiple, building.days?.let { nowSeconds() + it * 86400L }, sensitive)
-                            } else if (target != null) core.quote(target, body, attached.toList()) else core.postNote(body, attached.toList(), sensitive)
+                            core.sendHeld(from) {
+                                when {
+                                    building != null ->
+                                        core.postPoll(body, building.filled, building.multiple, building.days?.let { nowSeconds() + it * 86400L }, sensitive)
+                                    target != null -> core.quote(target, body, attached.toList())
+                                    else -> core.postNote(body, attached.toList(), sensitive)
+                                }
+                            }
                             draft.clear()
                             last[0] = ""
                             // Blanks the copy on your relays too.

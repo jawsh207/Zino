@@ -196,7 +196,12 @@ object Markdown {
                     }
                 }
                 text.startsWith("https://", i) || text.startsWith("http://", i) || text.startsWith("nostr:", i) -> {
-                    val end = text.indexOfFirst(i) { it.isWhitespace() || it in ")]>\"" }.let { if (it < 0) text.length else it }
+                    // A closing bracket ends it, unless the address itself opened one.
+                    var open = 0
+                    val end = text.indexOfFirst(i) {
+                        if (it == '(') open++
+                        it.isWhitespace() || it in "]>\"" || (it == ')' && --open < 0)
+                    }.let { if (it < 0) text.length else it }
                     val url = text.substring(i, end).trimEnd('.', ',', ';', ':', '!', '?')
                     emit(Span(url, bold, italic, link = url))
                     i += url.length

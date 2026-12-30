@@ -96,7 +96,7 @@ fun threadOrder(all: List<Event>, rootId: String): List<Pair<Event, Int>> {
 }
 
 /** Tags for a reply: NIP-10 (and NIP-14's subject) under a kind 1 note, NIP-22 for anything else. */
-fun replyTags(parent: Event, hint: String): Pair<Int, Tags> {
+fun replyTags(parent: Event, hint: String, me: String? = null): Pair<Int, Tags> {
     val tags = ArrayList<List<String>>()
     if (parent.kind == Kind.NOTE) {
         val ref = threadRef(parent)
@@ -106,7 +106,10 @@ fun replyTags(parent: Event, hint: String): Pair<Int, Tags> {
             tags += listOf("e", ref.root, hint, "root", ref.rootAuthor ?: "").dropLastWhile { it.isEmpty() }
             tags += listOf("e", parent.id, hint, "reply", parent.pubkey)
         }
-        (parent.tags.values("p") + parent.pubkey).distinct().forEach { tags += listOf("p", it) }
+        // Some posts tag hundreds of people. Whoever wrote the one answered always hears of it; of the
+        // rest only so many do, and never you ([me]).
+        val others = parent.tags.values("p").filter { it != parent.pubkey }.distinct().take(MAX_COPIED)
+        (others + parent.pubkey).filter { it != me }.forEach { tags += listOf("p", it) }
         // NIP-14: a reply keeps the subject of what it answers.
         subjectOf(parent.tags)?.let { tags += listOf("subject", replySubject(it)) }
         return Kind.NOTE to tags
@@ -141,6 +144,9 @@ fun commentTags(parent: Event, hint: String): Tags {
     tags += listOf("p", parent.pubkey, hint)
     return tags
 }
+
+/** How many of the people a post tags are tagged again in a reply to it. */
+private const val MAX_COPIED = 20
 
 /** Parts of a note body. */
 sealed interface Part {
@@ -206,7 +212,7 @@ fun parseContent(content: String): List<Part> {
                 index = match.range.last + 1
             }
             else -> {
-                val url = raw.trimEnd('.', ',', ';', ':', '!', '?', ')', ']')
+                val url = trimLink(raw)
                 text(match.range.first)
                 parts += Part.Link(url)
                 index = match.range.first + url.length
@@ -215,6 +221,28 @@ fun parseContent(content: String): List<Part> {
     }
     text(content.length)
     return parts
+}
+
+/**
+ * A web address as found in text, without the punctuation after it. A closing bracket stays when it
+ * was opened inside the address, as in many Wikipedia links; otherwise it closes the text around it.
+ */
+internal fun trimLink(raw: String): String {
+    // Counted once, so an address ending in thousands of brackets takes no time.
+    val spare = hashMapOf(')' to raw.count { it == ')' } - raw.count { it == '(' }, ']' to raw.count { it == ']' } - raw.count { it == '[' })
+    var end = raw.length
+    while (end > 0) {
+        val c = raw[end - 1]
+        if (c in ".,;:!?") {
+            end--
+        } else if ((spare[c] ?: 0) > 0) {
+            spare[c] = spare.getValue(c) - 1
+            end--
+        } else {
+            break
+        }
+    }
+    return raw.substring(0, end)
 }
 
 private val BARE_ENTITY = Regex("""(?<![\w:/])(npub|note|nevent|nprofile|naddr)1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{20,}""")
@@ -840,6 +868,8 @@ private fun attribute(tag: String, name: String): String? =
     Regex("""\b$name\s*=\s*("([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE).find(tag)
         ?.let { it.groupValues[2].ifEmpty { it.groupValues[3] } }
 
+private val AMPERSAND = Regex("&(amp|#38|#x26);", RegexOption.IGNORE_CASE)
+
 /** Open Graph card data from the start of an HTML page. */
 fun parseLinkInfo(url: String, html: String): LinkInfo? {
     val meta = HashMap<String, String>()
@@ -851,7 +881,9 @@ fun parseLinkInfo(url: String, html: String): LinkInfo? {
     val title = meta["og:title"] ?: meta["twitter:title"] ?: TITLE_TAG.find(html)?.groupValues?.get(1)?.trim() ?: return null
     if (title.isEmpty()) return null
     val description = meta["og:description"] ?: meta["twitter:description"] ?: meta["description"] ?: ""
-    val image = (meta["og:image"] ?: meta["twitter:image"])?.takeIf { it.startsWith("https://") }
+    // Pages write the & in an address as &amp;, as HTML asks. Only that is decoded: anything more could
+    // take a part of the address like "&copy=" for a symbol.
+    val image = (meta["og:image"] ?: meta["twitter:image"])?.replace(AMPERSAND, "&")?.takeIf { it.startsWith("https://") }
     return LinkInfo(url, title.cut(160), description.cut(240), image)
 }
 

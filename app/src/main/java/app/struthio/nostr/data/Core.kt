@@ -6,6 +6,9 @@
  */
 package app.struthio.nostr.data
 
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlinx.coroutines.currentCoroutineContext
 import app.struthio.nostr.core.holdsPrivateKey
 import app.struthio.nostr.str
 import app.struthio.nostr.R
@@ -164,6 +167,15 @@ data class Profile(
     val raw: String = "{}",
     val emoji: Map<String, String> = emptyMap(),
 )
+
+/**
+ * Goes along with text being sent, so that [Core.publish], several calls down, can say when it's
+ * [safe]: signed and in the outbox.
+ */
+private class HeldText(val safe: () -> Unit) : AbstractCoroutineContextElement(HeldText) {
+    /** What it's found by in a coroutine's context. */
+    companion object Key : CoroutineContext.Key<HeldText>
+}
 
 /** A problem worth showing the user as it is, like "Sign in first." */
 open class UserError(message: String) : Exception(message)
@@ -348,6 +360,7 @@ class Core(
             }
             prefs.edit().putBoolean(key, true).apply()
         }
+        restoreHeld()
         scope.launch { ingestLoop() }
         // Muting or unmuting changes which replies are shown, so the counts on screen follow.
         scope.launch {
@@ -365,7 +378,7 @@ class Core(
         }
         scope.launch {
             restoreAccount()
-            waiting.value = store.outgoingCount()
+            waiting.value = waitingCount()
             ready.complete(Unit)
             if (!prefs.getBoolean(BIG_DROPPED, false)) {
                 store.dropTooBig()
@@ -696,8 +709,8 @@ class Core(
         val name = address.substring(0, at).lowercase()
         val domain = address.substring(at + 1)
         val url = "https://$domain/.well-known/nostr.json?name=${URLEncoder.encode(name, "UTF-8")}"
-        Http.requirePublic(url)
-        return Http.json(url, followRedirects = false).getJSONObject("names").optString(name).takeIf(Hex::isKey)
+        // NIP-05 forbids following redirects.
+        return Http.publicJson(url, redirects = 0).getJSONObject("names").optString(name).takeIf(Hex::isKey)
     }
 
     /** "_@example.com" is the NIP-05 way of saying "example.com". */
@@ -959,6 +972,8 @@ class Core(
 
     /** A new account gets a key, a profile and the relay lists others need to reach it. */
     suspend fun createAccount(name: String) {
+        // Before anything is made: refused later, it would leave an account without its relays.
+        refusePrivateKey(listOf(name))
         val secret = Keys.generate()
         secure.put(KEY_SECRET, secret)
         val local = LocalSigner(secret)
@@ -1400,6 +1415,10 @@ class Core(
         val event = earlier ?: active.sign(draft)
         val own = (writeRelays() + extraRelays).take(MAX_PUBLISH_RELAYS).toSet()
         val queued = withContext(NonCancellable) {
+            // In the outbox from the moment it's signed, so closing the app or switching account now can't
+            // lose it: it goes out next time, as the same event, so nobody sees it twice.
+            hold(event, own)
+            currentCoroutineContext()[HeldText]?.safe?.invoke()
             val result = pool.publishFirst(event, own)
             AppLog.add(
                 "sent kind ${event.kind} to ${own.size} relays" + (if (earlier != null) " (again, same event)" else "") + ": " +
@@ -1410,6 +1429,7 @@ class Core(
                 keepForLater(event, own, show = true)
                 return@withContext true
             }
+            letGo(event)
             if (!result.ok) {
                 unconfirmed[key] = event
                 throw UserError(result.message.takeIf { it.isNotBlank() } ?: str(R.string.no_relay_accepted_this))
@@ -1427,14 +1447,34 @@ class Core(
         if (texts.any(::holdsPrivateKey)) throw UserError(str(R.string.that_has_a_private_key_in_it))
     }
 
+    /** Events being sent this moment. They're in the outbox too, but aren't to be sent from there meanwhile. */
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+
+    /** Puts an event that's about to be sent in the outbox, in case it's cut off. */
+    private fun hold(event: Event, relays: Set<String>) {
+        inFlight += event.id
+        // With the phone's storage full it's sent all the same, only without the safety net.
+        runCatching { store.queueOutgoing(event, relays, nowSeconds()) }.onFailure { AppLog.add("could not hold an event: $it") }
+    }
+
+    /** Takes an event out of the outbox once a relay took it, or all refused it. */
+    private fun letGo(event: Event) {
+        runCatching { store.removeOutgoing(event.id) }
+        inFlight -= event.id
+    }
+
+    /** How many events wait for a connection, without those on their way right now. */
+    private fun waitingCount(): Int = (store.outgoingCount() - inFlight.size).coerceAtLeast(0)
+
     /**
      * Keeps an event that no relay could take right now, to send once they can. With [show] it
      * also appears in the app at once, as if sent.
      */
     private fun keepForLater(event: Event, relays: Set<String>, show: Boolean) {
+        inFlight -= event.id
         store.queueOutgoing(event, relays, nowSeconds())
         if (show) storeNow(event, relays.first())
-        waiting.value = store.outgoingCount()
+        waiting.value = waitingCount()
         AppLog.add("kept kind ${event.kind} to send later")
         notices.tryEmit(str(R.string.waiting_notice))
     }
@@ -1456,6 +1496,7 @@ class Core(
             var sent = 0
             coroutineScope {
                 for ((event, relays) in store.outgoing()) {
+                    if (event.id in inFlight) continue
                     val result = via.publishFirst(event, relays)
                     if (!result.ok && result.retryable) {
                         // One dead relay mustn't hold up everything behind it for days.
@@ -1467,6 +1508,8 @@ class Core(
                         continue
                     }
                     sent++
+                    // One cut off while it was being sent isn't in the app yet.
+                    storeNow(event, relays.first())
                     // Alongside the rest, as inboxes can be slow. It's only done with once those have had
                     // it too: a background check cut off before that sends the same event again.
                     launch {
@@ -1475,7 +1518,7 @@ class Core(
                     }
                 }
             }
-            val left = store.outgoingCount()
+            val left = waitingCount()
             waiting.value = left
             if (sent > 0) {
                 AppLog.add("sent $sent waiting events")
@@ -1588,7 +1631,7 @@ class Core(
     suspend fun reply(parent: Event, text: String, media: List<Upload> = emptyList()): Event {
         val (body, imeta) = withMedia(text, media)
         val (content, extra) = prepareContent(body)
-        val (kind, tags) = replyTags(parent, hintFor(parent.id))
+        val (kind, tags) = replyTags(parent, hintFor(parent.id), me)
         return publish(Draft(author(), nowSeconds(), kind, (tags + extra).distinct() + imeta, content))
     }
 
@@ -1631,6 +1674,8 @@ class Core(
         val tags = mine.map { listOf("e", it.id) } + mine.map { listOf("k", it.kind.toString()) }.distinct()
         tentatively(target.id, { it.copy(boosts = (it.boosts - 1).coerceAtLeast(0), mineBoosted = false) }) {
             publish(Draft(me, nowSeconds(), Kind.DELETION, tags, ""))
+            // Off any feed that's showing it, too.
+            withContext(Dispatchers.Main) { mine.forEach { deleted[it.id] = true } }
         }
     }
 
@@ -1982,7 +2027,8 @@ class Core(
     /** Asks a lightning address's server how to pay it. */
     private fun lnurlInfo(profile: Profile): LnurlInfo? {
         val url = lnurlEndpoint(profile) ?: return null
-        val o = Http.json(url)
+        // Asked without a tap, for anyone zapped, so only on the public internet.
+        val o = Http.publicJson(url, redirects = 5)
         val nostrKey = o.optString("nostrPubkey").takeIf { o.optBoolean("allowsNostr") && Hex.isKey(it) }
         return LnurlInfo(o.getString("callback"), o.optLong("minSendable"), o.optLong("maxSendable"), nostrKey, url)
     }
@@ -2201,34 +2247,46 @@ class Core(
         }
         val rumor = Draft(active.pubkey, nowSeconds(), kind, others.map { listOf("p", it) } + extraTags, content)
         val json = rumor.toJson()
+        // Everyone's copy is sealed and in the outbox before the first goes out, so a message that's cut
+        // off still reaches the whole room, and isn't written again for those who had it.
+        val wraps = targets.map { (recipient, relays) -> wrapFor(json, recipient, active) to relays.toSet() }
+        val ownCopy = wrapFor(json, active.pubkey, active)
+        val inbox = mine.toSet()
+        wraps.forEach { (wrap, relays) -> hold(wrap, relays) }
+        hold(ownCopy, inbox)
+        currentCoroutineContext()[HeldText]?.safe?.invoke()
         var delivered = false
         var kept = false
-        for ((recipient, relays) in targets) {
-            val wrap = wrapFor(json, recipient, active)
-            val result = pool.publishFirst(wrap, relays.toSet())
+        for ((wrap, relays) in wraps) {
+            val result = pool.publishFirst(wrap, relays)
             AppLog.add("message to ${relays.joinToString(" ")}: " + if (result.ok) "accepted" else "failed ${result.message}")
             delivered = result.ok || delivered
             // No connection: the sealed copy waits and goes out later, exactly as it is.
             if (!result.ok && result.retryable) {
-                keepForLater(wrap, relays.toSet(), show = false)
+                keepForLater(wrap, relays, show = false)
                 kept = true
+            } else {
+                letGo(wrap)
             }
         }
-        if (others.isNotEmpty() && !delivered && !kept) throw UserError(str(R.string.the_message_could_not_be_delivered))
-        val ownCopy = wrapFor(json, active.pubkey, active)
+        if (others.isNotEmpty() && !delivered && !kept) {
+            letGo(ownCopy)
+            throw UserError(str(R.string.the_message_could_not_be_delivered))
+        }
         if (others.isEmpty()) {
             // A note to yourself has no one else to reach, so your own inbox has to take it.
-            val result = pool.publishFirst(ownCopy, mine.toSet())
+            val result = pool.publishFirst(ownCopy, inbox)
             AppLog.add("note to self to ${mine.joinToString(" ")}: " + if (result.ok) "accepted" else "failed ${result.message}")
             if (!result.ok && result.retryable) {
-                keepForLater(ownCopy, mine.toSet(), show = false)
-            } else if (!result.ok) {
-                throw UserError(result.message.takeIf { it.isNotBlank() } ?: str(R.string.the_message_could_not_be_delivered))
+                keepForLater(ownCopy, inbox, show = false)
+            } else {
+                letGo(ownCopy)
+                if (!result.ok) throw UserError(result.message.takeIf { it.isNotBlank() } ?: str(R.string.the_message_could_not_be_delivered))
             }
         } else {
             scope.launch {
-                val result = pool.publishFirst(ownCopy, mine.toSet())
-                if (!result.ok && result.retryable) keepForLater(ownCopy, mine.toSet(), show = false)
+                val result = pool.publishFirst(ownCopy, inbox)
+                if (!result.ok && result.retryable) keepForLater(ownCopy, inbox, show = false) else letGo(ownCopy)
             }
         }
         return rumor
@@ -2587,16 +2645,36 @@ class Core(
                     none.createNewFile()
                     return@withPermit null
                 }
-                val scaled = if (frame.width > FRAME_WIDTH) {
-                    Bitmap.createScaledBitmap(frame, FRAME_WIDTH, frame.height * FRAME_WIDTH / frame.width, true)
-                } else {
-                    frame
+                val height = if (frame.width > FRAME_WIDTH) frame.height * FRAME_WIDTH / frame.width else frame.height
+                // So wide and flat that nothing is left of it at this size.
+                if (height < 1) {
+                    none.createNewFile()
+                    return@withPermit null
                 }
-                jpg.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+                val scaled = if (frame.width > FRAME_WIDTH) Bitmap.createScaledBitmap(frame, FRAME_WIDTH, height, true) else frame
+                save(jpg) { file -> file.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 80, it) } }
                 scaled
+            } catch (e: java.io.IOException) {
+                // No room on the phone: the video shows without a still.
+                AppLog.add("could not read a video's still: ${e.message}")
+                null
             } finally {
                 part.delete()
             }
+        }
+    }
+
+    /**
+     * Saves a file in a cache. With the phone's storage full it's left out, and half a file is taken
+     * away again: the cache only saves asking twice, and nothing should fail for lack of it.
+     */
+    private fun save(file: File, write: (File) -> Unit) {
+        try {
+            file.parentFile?.mkdirs()
+            write(file)
+        } catch (e: java.io.IOException) {
+            file.delete()
+            AppLog.add("could not save to the cache: ${e.message}")
         }
     }
 
@@ -2892,6 +2970,43 @@ class Core(
         prefs.edit().apply { if (text.isBlank()) remove(UNSENT + where) else putString(UNSENT + where, text) }.apply()
     }
 
+    /**
+     * Puts text aside while it's being sent, [where] as in [unsentText], or [NEW_NOTE]. It leaves its
+     * box at once, so that it can't be sent twice, and this is what's left of it if Zino is closed
+     * before it's signed. [sendHeld] forgets it.
+     */
+    fun holdText(where: String, text: String) {
+        if (text.isNotBlank()) prefs.edit().putString(HELD + where, text).apply()
+    }
+
+    /**
+     * Runs [send] for text put aside with [holdText]. The text is forgotten once what it became is
+     * signed and in the outbox, or when sending fails, as whoever sent it then puts it back.
+     */
+    suspend fun <T> sendHeld(where: String, send: suspend () -> T): T {
+        val forget = { prefs.edit().remove(HELD + where).apply() }
+        return try {
+            withContext(HeldText(forget)) { send() }
+        } finally {
+            forget()
+        }
+    }
+
+    /** Puts text that was cut off before it was sent back where it was written, before anything there now. */
+    private fun restoreHeld() {
+        for ((key, value) in prefs.all) {
+            if (!key.startsWith(HELD)) continue
+            val where = key.removePrefix(HELD)
+            val text = value as? String ?: continue
+            val now = if (where == NEW_NOTE) noteDraft() else unsentText(where)
+            if (text !in now) {
+                val both = listOf(text, now).filter { it.isNotBlank() }.joinToString("\n\n")
+                if (where == NEW_NOTE) keepNoteDraft(both) else keepUnsent(where, both)
+            }
+            prefs.edit().remove(key).apply()
+        }
+    }
+
     // Drafts on every device (NIP-37)
 
     /** The unfinished new note, as last typed on this phone or taken from another device. */
@@ -2989,10 +3104,8 @@ class Core(
         val info = mediaKind(page.type)?.let { LinkInfo(url, "", "", null, it) }
             ?: page.html?.let { parseLinkInfo(url, it) }?.let { it.copy(title = decodeHtml(it.title), description = decodeHtml(it.description)) }
         if (info != null) {
-            previewDir.mkdirs()
-            file.writeText(
-                JSONObject().put("t", info.title).put("d", info.description).put("i", info.image ?: "").put("m", info.media ?: "").toString(),
-            )
+            val json = JSONObject().put("t", info.title).put("d", info.description).put("i", info.image ?: "").put("m", info.media ?: "")
+            save(file) { it.writeText(json.toString()) }
         }
         info
     }
@@ -3304,8 +3417,7 @@ class Core(
         val file = File(relayInfoDir, Hex.encode(sha256(url.toByteArray())))
         val fresh = file.exists() && System.currentTimeMillis() - file.lastModified() < RELAY_INFO_MS
         val text = if (fresh) file.readText() else runCatching { Http.relayDocument(url) }.getOrNull()?.also {
-            relayInfoDir.mkdirs()
-            file.writeText(it)
+            save(file) { to -> to.writeText(it) }
         } ?: file.takeIf { it.exists() }?.readText()
         text?.let(::parseRelayInfo)
     }
@@ -3508,6 +3620,10 @@ class Core(
         private const val PRIVATE_MUTES = "private_mutes"
         /** Saved settings that start with this hold text not sent yet, by where it was being written. */
         private const val UNSENT = "unsent_"
+        /** Saved settings that start with this hold text that's being sent, by where it was written. */
+        private const val HELD = "held_"
+        /** Where a new note is written, for [holdText]. */
+        const val NEW_NOTE = "note"
         /** Saved setting: the ids of bookmarked posts, private ones included. */
         private const val BOOKMARK_IDS = "bookmark_ids"
         /** Saved setting: the messaging relays whose whole history has been read. */

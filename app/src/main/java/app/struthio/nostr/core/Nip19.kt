@@ -218,7 +218,7 @@ object Nip19 {
 
 // No checksum is asked for: a key with one letter wrong is as good as given away.
 private val PRIVATE_KEY = Regex("(nsec1|ncryptsec1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{50,}", RegexOption.IGNORE_CASE)
-private val PRIVATE_KEY_START = Regex("(?<![a-z0-9])(nsec1|ncryptsec1)", RegexOption.IGNORE_CASE)
+private val PRIVATE_KEY_START = Regex("(nsec1|ncryptsec1)", RegexOption.IGNORE_CASE)
 
 /** True if the text has a private key in it (NIP-19), or one sealed with a password (NIP-49). */
 fun holdsPrivateKey(text: String): Boolean = PRIVATE_KEY.containsMatchIn(text)

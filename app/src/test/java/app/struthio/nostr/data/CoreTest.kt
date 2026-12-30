@@ -341,4 +341,33 @@ class CoreTest {
         assertEquals(setOf(post.id, here.id), core.storedThread(post.id, post).map { it.id }.toSet())
         assertEquals(listOf(here.id), core.visibleAlerts(alice.pubkey, 10).map { it.event.id })
     }
+
+    @Test
+    fun textCutOffWhileSendingComesBack() {
+        core.holdText(Core.NEW_NOTE, "half sent")
+        core.holdText("chat:x", "a message")
+        core.keepUnsent("chat:x", "typed since")
+        val next = Core(RuntimeEnvironment.getApplication(), "coretest")
+        assertEquals("half sent", next.noteDraft())
+        assertEquals("a message\n\ntyped since", next.unsentText("chat:x"))
+        next.close()
+    }
+
+    @Test
+    fun sentTextIsForgottenOnceTheOutboxHasIt() = runBlocking {
+        core.signer.value = alice
+        core.holdText(Core.NEW_NOTE, "sent later")
+        core.sendHeld(Core.NEW_NOTE) { core.postNote("sent later") }
+        assertEquals(1, core.store.outgoingCount())
+        assertEquals(1, core.waiting.value)
+        val next = Core(RuntimeEnvironment.getApplication(), "coretest")
+        assertEquals("", next.noteDraft())
+        next.close()
+    }
+
+    @Test
+    fun anAccountNamedWithAPrivateKeyIsNotMade() {
+        assertThrows(UserError::class.java) { runBlocking { core.createAccount(Nip19.nsec(Keys.generate())) } }
+        assertNull(core.signer.value)
+    }
 }
