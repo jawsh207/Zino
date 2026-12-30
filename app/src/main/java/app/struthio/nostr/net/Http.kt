@@ -4,6 +4,7 @@
  */
 package app.struthio.nostr.net
 
+import java.net.InetAddress
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -56,6 +57,24 @@ object Http {
     /** NIP-05 forbids following redirects, so that is the caller's choice. */
     fun json(url: String, followRedirects: Boolean = true): JSONObject =
         JSONObject(String(fetch(open(url, followRedirects), MAX_JSON)))
+
+    /**
+     * Fails if a site's name leads to this phone or a device on its own network. Anyone can point a
+     * public name there, and what Zino asks for by itself mustn't be used to reach a router or printer.
+     */
+    fun requirePublic(url: String) {
+        require(InetAddress.getAllByName(URL(url).host).none(::isLocal)) { "not a public address" }
+    }
+
+    /** True for an address that isn't on the public internet: this device, the home network or a carrier's. */
+    internal fun isLocal(address: InetAddress): Boolean {
+        val bytes = address.address
+        val first = bytes[0].toInt() and 0xff
+        val second = bytes[1].toInt() and 0xff
+        return address.isLoopbackAddress || address.isAnyLocalAddress || address.isLinkLocalAddress || address.isSiteLocalAddress ||
+            // Java doesn't count these: private IPv6 (fc00::/7) and carriers' shared IPv4 (100.64.0.0/10).
+            (bytes.size == 16 && first and 0xfe == 0xfc) || (bytes.size == 4 && first == 100 && second in 64..127)
+    }
 
     /** Downloads a file. */
     fun bytes(url: String): ByteArray = fetch(open(url, true), MAX_FILE)

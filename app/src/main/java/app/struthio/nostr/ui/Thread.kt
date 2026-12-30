@@ -410,8 +410,19 @@ fun ComposeScreen(quoteId: String?) {
     val core = LocalCore.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
-    val draft = remember { NoteDraft(if (quoteId == null) core.noteDraft() else "", core::storedName) }
+    // A quote is kept on this phone with the post it's about; a new note is a draft on every device.
+    val where = quoteId?.let { "quote:$it" }
+
+    /** What's kept of this post from before. */
+    fun kept(): String = if (where == null) core.noteDraft() else core.unsentText(where)
+
+    /** Keeps [text] to go on with later, or forgets it when blank. */
+    fun keepText(text: String) = if (where == null) core.keepNoteDraft(text) else core.keepUnsent(where, text)
+    val draft = remember { NoteDraft(kept(), core::storedName) }
     var sending by remember { mutableStateOf(false) }
+    // The text itself is on its way out: nothing is kept of it meanwhile, or leaving now and coming
+    // back would offer it again to post a second time.
+    var posting by remember { mutableStateOf(false) }
     var sensitive by remember { mutableStateOf(false) }
     var uploading by remember { mutableStateOf(false) }
     val attached = remember { mutableStateListOf<Upload>() }
@@ -428,28 +439,26 @@ fun ComposeScreen(quoteId: String?) {
         field.requestFocus()
     }
     val text = draft.value.text
-    if (quoteId == null) {
-        // What was last kept. Only a change made here is, so just looking doesn't write a draft anew.
-        val kept = remember { arrayOf(draft.stored()) }
+    // What was last kept. Only a change made here is, so just looking doesn't write a draft anew.
+    val last = remember { arrayOf(draft.stored()) }
 
-        /** Keeps what's written on the phone, if it changed. */
-        fun keep() {
-            val now = draft.stored()
-            if (now == kept[0]) return
-            kept[0] = now
-            if (now != core.noteDraft()) core.keepNoteDraft(now)
-        }
-        // Saved as it is typed, so leaving the app loses nothing.
-        LaunchedEffect(text) {
-            delay(400)
+    /** Keeps what's written on the phone, if it changed. */
+    fun keep() {
+        val now = draft.stored()
+        if (posting || now == last[0]) return
+        last[0] = now
+        if (now != kept()) keepText(now)
+    }
+    // Saved as it is typed, so leaving the app loses nothing.
+    LaunchedEffect(text) {
+        delay(400)
+        keep()
+    }
+    // The last words typed are kept too when you leave, and your other devices get a new note (NIP-37).
+    DisposableEffect(Unit) {
+        onDispose {
             keep()
-        }
-        // The last words typed are kept too when you leave, and your other devices get it all (NIP-37).
-        DisposableEffect(Unit) {
-            onDispose {
-                keep()
-                core.sendNoteDraft()
-            }
+            if (where == null && !posting) core.sendNoteDraft()
         }
     }
     // Counts up to look for the quoted post again; [missing] says it couldn't be found.
@@ -484,6 +493,9 @@ fun ComposeScreen(quoteId: String?) {
             androidx.compose.material3.Button(
                 onClick = {
                     sending = true
+                    posting = true
+                    val written = draft.stored()
+                    keepText("")
                     core.scope.act(nav) {
                         try {
                             val target = quoted
@@ -492,13 +504,19 @@ fun ComposeScreen(quoteId: String?) {
                             if (building != null) {
                                 core.postPoll(body, building.filled, building.multiple, building.days?.let { nowSeconds() + it * 86400L }, sensitive)
                             } else if (target != null) core.quote(target, body, attached.toList()) else core.postNote(body, attached.toList(), sensitive)
-                            if (quoteId == null) {
-                                core.clearNoteDraft()
-                                draft.clear()
-                            }
+                            draft.clear()
+                            last[0] = ""
+                            // Blanks the copy on your relays too.
+                            if (where == null) core.sendNoteDraft()
                             // Does nothing if the screen was left meanwhile, so it can't close another.
                             scope.launch { nav.pop() }
+                        } catch (e: Exception) {
+                            // Not posted: kept again, before anything begun since.
+                            keepText(listOf(written, kept()).filter { it.isNotBlank() }.joinToString("\n\n"))
+                            last[0] = written
+                            throw e
                         } finally {
+                            posting = false
                             sending = false
                         }
                     }

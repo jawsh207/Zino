@@ -1,5 +1,6 @@
 package app.struthio.nostr.core
 
+import app.struthio.nostr.net.Http
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import app.struthio.nostr.net.AppLog
@@ -578,5 +579,52 @@ class ProtocolTest {
         assertEquals(listOf(listOf("a", "30023:${signer.pubkey}:x", "wss://r.example")), addressTags(article, "wss://r.example"))
         assertEquals(listOf(listOf("a", "30023:${signer.pubkey}:x")), addressTags(article))
         assertTrue(addressTags(signer.signNow(Draft(signer.pubkey, 1, Kind.NOTE, emptyList(), "hi"))).isEmpty())
+    }
+
+    @Test
+    fun privateKeysAreRecognized() {
+        val key = Keys.generate()
+        val nsec = Nip19.nsec(key)
+        assertTrue(holdsPrivateKey("my key is $nsec ok"))
+        assertTrue(holdsPrivateKey("nostr:" + nsec.uppercase()))
+        // One letter wrong is still nearly the whole key.
+        assertTrue(holdsPrivateKey(nsec.dropLast(1)))
+        assertFalse(holdsPrivateKey("never share your nsec1 key"))
+        assertFalse(holdsPrivateKey(Nip19.npub(Keys.publicKey(key))))
+        assertTrue(looksLikePrivateKey("nsec1qq"))
+        assertTrue(looksLikePrivateKey("nostr:NSEC1abc"))
+        assertFalse(looksLikePrivateKey("nsec app"))
+        assertFalse(looksLikePrivateKey(Nip19.npub(Keys.publicKey(key))))
+    }
+
+    @Test
+    fun aLinkedArticleIsTaggedAsAQuote() {
+        val author = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d"
+        val code = Nip19.naddr("my-post", author, Kind.ARTICLE, listOf("wss://r.example"))
+        val (content, tags) = prepareContent("read $code")
+        assertEquals("read nostr:$code", content)
+        assertTrue(tags.contains(listOf("q", "${Kind.ARTICLE}:$author:my-post", "wss://r.example")))
+        assertTrue(tags.contains(listOf("p", author)))
+    }
+
+    @Test
+    fun anImpossibleInvoiceAmountIsRefused() {
+        assertNull(bolt11Msats("lnbc184467440738m1abc"))
+        assertNull(bolt11Msats("lnbc210000011abc"))
+        assertEquals(2_100_000_000_000_000_000L, bolt11Msats("lnbc210000001abc"))
+    }
+
+    @Test
+    fun aPicturesDescriptionIsRead() {
+        val meta = listOf("imeta", "url https://a.example/p.jpg", "alt A red boat")
+        assertEquals("A red boat", noteImages(event(Kind.NOTE, listOf(meta), "https://a.example/p.jpg")).single().alt)
+        assertEquals("A red boat", pictures(event(Kind.PICTURE, listOf(meta), "")).single().alt)
+    }
+
+    @Test
+    fun addressesOnTheHomeNetworkAreLocal() {
+        val local = { ip: String -> Http.isLocal(java.net.InetAddress.getByName(ip)) }
+        listOf("127.0.0.1", "192.168.1.1", "10.0.0.5", "172.16.0.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1").forEach { assertTrue(it, local(it)) }
+        listOf("1.1.1.1", "100.128.0.1", "172.32.0.1", "2606:4700::1111").forEach { assertFalse(it, local(it)) }
     }
 }

@@ -6,6 +6,7 @@
  */
 package app.struthio.nostr.ui
 
+import androidx.compose.ui.semantics.selected
 import app.struthio.nostr.str
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material.icons.rounded.Check
@@ -554,7 +555,7 @@ private fun NoteContent(event: Event, detail: Boolean, inQuote: Boolean) {
     body.invoices.forEach { InvoiceCard(it) }
     var viewing by remember(event.id) { mutableStateOf<Int?>(null) }
     if (images.isNotEmpty()) ImageGrid(images, detail) { viewing = it }
-    viewing?.let { start -> ImageViewer(images.map { it.url }, start) { viewing = null } }
+    viewing?.let { start -> ImageViewer(images.map { it.url }, start, images.map { it.alt }) { viewing = null } }
     if (!inQuote) {
         body.videos.take(2).forEach { VideoCard(it, body.thumbnails[it]) }
         if (images.isEmpty() && body.videos.isEmpty()) body.preview?.let { link ->
@@ -582,7 +583,7 @@ private fun ImageGrid(images: List<Media>, detail: Boolean, open: (Int) -> Unit)
     @Composable
     fun Tile(index: Int, modifier: Modifier, more: Int = 0) {
         Box(modifier.clickable { open(index) }) {
-            NetImage(images[index].url, 200.dp, Modifier.matchParentSize(), blurhash = images[index].blurhash)
+            NetImage(images[index].url, 200.dp, Modifier.matchParentSize(), blurhash = images[index].blurhash, description = images[index].alt ?: str(R.string.image))
             if (more > 0) {
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                     Text("+$more", color = Color.White, style = MaterialTheme.typography.headlineMedium)
@@ -721,7 +722,11 @@ private fun RowScope.ActionButton(
             .height(44.dp)
             .clip(RoundedCornerShape(radius))
             .combinedClickable(onLongClick = onLongClick, onClickLabel = description, onClick = onClick)
-            .semantics { contentDescription = description },
+            // This replaces the texts inside, so the count is part of it.
+            .semantics {
+                contentDescription = listOf(description, glyphs, label).filter { it.isNotEmpty() }.joinToString(", ")
+                this.selected = selected
+            },
         shape = RoundedCornerShape(radius),
         color = if (selected) selectedColor else Color.Transparent,
         contentColor = if (selected) onSelectedColor else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -765,9 +770,10 @@ private fun Actions(event: Event, onReply: ((Event) -> Unit)? = null) {
                 ) { boostMenu = true }
             }
             DropdownMenu(boostMenu, { boostMenu = false }) {
-                DropdownMenuItem(text = { Text(str(R.string.boost)) }, onClick = {
+                val boosted = stats.mineBoosted
+                DropdownMenuItem(text = { Text(str(if (boosted) R.string.undo_boost else R.string.boost)) }, onClick = {
                     boostMenu = false
-                    core.scope.act(nav) { core.boost(event) }
+                    core.scope.act(nav) { if (boosted) core.unboost(event) else core.boost(event) }
                 })
                 DropdownMenuItem(text = { Text(str(R.string.quote)) }, onClick = {
                     boostMenu = false

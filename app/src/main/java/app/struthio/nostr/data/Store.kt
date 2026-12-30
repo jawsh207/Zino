@@ -805,6 +805,13 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         arrayOf(me, target),
     )
 
+    /** Your own boosts of a post (NIP-18). */
+    fun myBoosts(target: String, me: String): List<Event> = events(
+        """SELECT $COLUMNS FROM events WHERE kind IN (${Kind.REPOST},${Kind.GENERIC_REPOST}) AND pubkey=? AND id IN
+           (SELECT id FROM refs WHERE name='e' AND value=?)""",
+        arrayOf(me, target),
+    )
+
     /** True if this gift wrap was already opened. */
     fun hasWrap(id: String): Boolean =
         readableDatabase.rawQuery("SELECT 1 FROM wraps WHERE id=?", arrayOf(id)).use { it.moveToFirst() }

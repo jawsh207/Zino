@@ -96,7 +96,7 @@ import app.struthio.nostr.core.formatDuration
 
 /** One picture that can be pinched, zoomed and moved, and swiped down to close. */
 @Composable
-private fun ZoomableImage(url: String, onDismiss: () -> Unit) {
+private fun ZoomableImage(url: String, description: String?, onDismiss: () -> Unit) {
     val bitmap by rememberImage(url, 1100.dp)
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -129,7 +129,7 @@ private fun ZoomableImage(url: String, onDismiss: () -> Unit) {
         } else {
             Image(
                 image.asImageBitmap(),
-                str(R.string.image),
+                description ?: str(R.string.image),
                 Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
@@ -146,13 +146,13 @@ private fun ZoomableImage(url: String, onDismiss: () -> Unit) {
 
 private const val DISMISS_DISTANCE = 260f
 
-/** Full screen images: pinch to zoom, swipe between them, swipe down to close. */
+/** Full screen images: pinch to zoom, swipe between them, swipe down to close. [descriptions] are read out by TalkBack. */
 @Composable
-fun ImageViewer(urls: List<String>, start: Int, onClose: () -> Unit) {
+fun ImageViewer(urls: List<String>, start: Int, descriptions: List<String?> = emptyList(), onClose: () -> Unit) {
     val pager = rememberPagerState(start) { urls.size }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            HorizontalPager(pager, Modifier.fillMaxSize()) { page -> ZoomableImage(urls[page], onClose) }
+            HorizontalPager(pager, Modifier.fillMaxSize()) { page -> ZoomableImage(urls[page], descriptions.getOrNull(page), onClose) }
             FilledIconButton(
                 onClose,
                 Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp),

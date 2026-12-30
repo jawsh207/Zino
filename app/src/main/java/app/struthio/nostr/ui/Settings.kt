@@ -6,6 +6,8 @@
  */
 package app.struthio.nostr.ui
 
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.compose.ui.window.DialogProperties
 import app.struthio.nostr.str
 import app.struthio.nostr.R
 import androidx.compose.runtime.LaunchedEffect
@@ -415,6 +417,7 @@ fun SettingsScreen() {
     revealed?.let { key ->
         AlertDialog(
             onDismissRequest = { revealed = null },
+            properties = SECRET_DIALOG,
             title = { Text(str(R.string.your_private_key)) },
             text = { SelectionContainer { Text(key, style = MaterialTheme.typography.bodySmall) } },
             confirmButton = {
@@ -764,6 +767,9 @@ fun AccountCheckScreen() {
     }
 }
 
+// Keeps a window that shows a key out of screenshots, screen recordings and the recent apps view.
+private val SECRET_DIALOG = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)
+
 /** Exports the key sealed with a password. Nothing here is saved or sent anywhere. */
 @Composable
 private fun KeyBackupDialog(onClose: () -> Unit) {
@@ -778,6 +784,7 @@ private fun KeyBackupDialog(onClose: () -> Unit) {
     val sealed = backup
     AlertDialog(
         onDismissRequest = onClose,
+        properties = SECRET_DIALOG,
         title = { Text(str(R.string.encrypted_key_backup)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

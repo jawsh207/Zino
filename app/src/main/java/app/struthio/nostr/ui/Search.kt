@@ -5,6 +5,7 @@
  */
 package app.struthio.nostr.ui
 
+import app.struthio.nostr.core.looksLikePrivateKey
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -78,6 +79,8 @@ fun SearchScreen() {
         if (text.isEmpty()) return
         focus.clearFocus()
         when {
+            // Never sent to a relay. Said here too, for a second try after the first notice is gone.
+            looksLikePrivateKey(text) -> nav.say(str(R.string.that_is_a_private_key_not_searched))
             text.startsWith("#") && text.length > 1 -> nav.push(Screen.Hashtag(text.drop(1)))
             isNip05Address(text) && people.isNotEmpty() -> nav.push(Screen.Profile(people.first()))
             else -> when (val entity = Nip19.decode(text)) {

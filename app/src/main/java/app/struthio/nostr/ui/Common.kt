@@ -4,6 +4,10 @@
  */
 package app.struthio.nostr.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import app.struthio.nostr.core.Blurhash
 import androidx.compose.ui.graphics.ImageBitmap
 import app.struthio.nostr.str
@@ -229,13 +233,24 @@ fun rememberImage(url: String?, width: Dp): State<Bitmap?> {
     }
 }
 
-/** A picture from the web, blank until it loads. */
+/** A picture from the web, blank until it loads. [description] is what TalkBack reads out for it. */
 @Composable
-fun NetImage(url: String, width: Dp, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Crop, blurhash: String? = null) {
+fun NetImage(
+    url: String,
+    width: Dp,
+    modifier: Modifier = Modifier,
+    scale: ContentScale = ContentScale.Crop,
+    blurhash: String? = null,
+    description: String? = null,
+) {
     val bitmap by rememberImage(url, width)
     // A blurred preview from the post itself fills the space until the picture arrives.
     val preview = remember(blurhash) { blurhash?.let(::blurPreview) }
-    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+    val spoken = if (description == null) Modifier else Modifier.semantics {
+        contentDescription = description
+        role = Role.Image
+    }
+    Box(modifier.then(spoken).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         val shown = bitmap
         if (shown != null) {
             Image(shown.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = scale)

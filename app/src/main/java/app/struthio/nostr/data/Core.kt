@@ -6,6 +6,7 @@
  */
 package app.struthio.nostr.data
 
+import app.struthio.nostr.core.holdsPrivateKey
 import app.struthio.nostr.str
 import app.struthio.nostr.R
 import app.struthio.nostr.Texts
@@ -563,11 +564,11 @@ class Core(
 
     /**
      * True if a reply isn't counted under the post [top], because its thread doesn't show it: by a
-     * muted person, with a muted word or hashtag, or under a muted reply. Muting the whole thread
+     * muted person, with a muted word or hashtag, under a muted reply, or past its expiry time. Muting the whole thread
      * doesn't count, as opening it still shows the replies.
      */
     private fun uncounted(top: String, e: Event): Boolean {
-        if (e.pubkey in muted.value || mutedContent(e)) return true
+        if (e.isExpired() || e.pubkey in muted.value || mutedContent(e)) return true
         return (mutedThreadsOf(e) - setOfNotNull(top, threadRef(e).root)).isNotEmpty()
     }
 
@@ -582,7 +583,7 @@ class Core(
         val all = threadAlertsEnabled()
         // Busy threads can be most of the list, so more is read when they're left out.
         return store.alerts(me, muted.value, if (all) limit else limit * 3, unreadSince)
-            .filterNot { mutedContent(it.event) || mutedThread(it.event) || (!all && it.aside) }
+            .filterNot { it.event.isExpired() || mutedContent(it.event) || mutedThread(it.event) || (!all && it.aside) }
             .take(limit)
     }
 
@@ -695,6 +696,7 @@ class Core(
         val name = address.substring(0, at).lowercase()
         val domain = address.substring(at + 1)
         val url = "https://$domain/.well-known/nostr.json?name=${URLEncoder.encode(name, "UTF-8")}"
+        Http.requirePublic(url)
         return Http.json(url, followRedirects = false).getJSONObject("names").optString(name).takeIf(Hex::isKey)
     }
 
@@ -1389,6 +1391,8 @@ class Core(
      */
     suspend fun publish(draft: Draft, extraRelays: Set<String> = emptySet()): Event {
         val active = signer.value ?: throw UserError(str(R.string.sign_in_first))
+        // Whatever it's in: a post, a comment, a profile, a list. A boost only repeats what is already out.
+        if (draft.kind != Kind.REPOST && draft.kind != Kind.GENERIC_REPOST) refusePrivateKey(listOf(draft.content) + draft.tags.flatten())
         // Trying again after a failure sends the very same signed event. A relay that got the first
         // try after all keeps one copy, as events are matched by id; a newly signed one would be a duplicate.
         val key = "${draft.pubkey}|${draft.kind}|${draft.tags}|${draft.content}"
@@ -1416,6 +1420,11 @@ class Core(
         }
         if (!queued) scope.launch { runCatching { reachTagged(event, own) } }
         return event
+    }
+
+    /** Stops anything holding a private key from being made public: that can't be taken back. */
+    private fun refusePrivateKey(texts: List<String>) {
+        if (texts.any(::holdsPrivateKey)) throw UserError(str(R.string.that_has_a_private_key_in_it))
     }
 
     /**
@@ -1614,8 +1623,20 @@ class Core(
         return publish(Draft(author(), nowSeconds(), Kind.NOTE, tags + imeta, content))
     }
 
-    /** Boosts a post: kind 6 for notes, kind 16 for anything else (NIP-18). */
+    /** Takes back your boost of a post, and any second one from before or from another app (NIP-09). */
+    suspend fun unboost(target: Event) {
+        val me = author()
+        val mine = store.myBoosts(target.id, me)
+        if (mine.isEmpty()) return
+        val tags = mine.map { listOf("e", it.id) } + mine.map { listOf("k", it.kind.toString()) }.distinct()
+        tentatively(target.id, { it.copy(boosts = (it.boosts - 1).coerceAtLeast(0), mineBoosted = false) }) {
+            publish(Draft(me, nowSeconds(), Kind.DELETION, tags, ""))
+        }
+    }
+
+    /** Boosts a post: kind 6 for notes, kind 16 for anything else (NIP-18). Once is enough. */
     suspend fun boost(target: Event) {
+        if (store.myBoosts(target.id, author()).isNotEmpty()) return
         val hint = hintFor(target.id)
         val generic = target.kind != Kind.NOTE
         val tags = ArrayList<List<String>>()
@@ -1995,6 +2016,8 @@ class Core(
             tags += listOf("k", it.kind.toString())
         }
         val active = signer.value ?: throw UserError(str(R.string.sign_in_first))
+        // Zap requests are published by the recipient's wallet service, inside the receipt.
+        refusePrivateKey(listOf(comment))
         val request = active.sign(Draft(active.pubkey, nowSeconds(), Kind.ZAP_REQUEST, tags, comment))
         val separator = if (info.callback.contains('?')) '&' else '?'
         val url = info.callback + separator + "amount=$msats&nostr=" + URLEncoder.encode(request.toJson(), "UTF-8") + "&lnurl=$lnurl"
@@ -2369,12 +2392,15 @@ class Core(
     /**
      * What's stored of a thread, always with the post that was opened and the one it answers: those
      * may be tied to an older version of the root, or be of a kind threads otherwise leave out.
+     * Replies past their expiry time (NIP-40) are left out.
      */
     fun storedThread(rootId: String, opened: Event?): List<Event> {
         val address = store.event(rootId)?.takeIf { Kind.isAddressable(it.kind) }?.let(::addressOf)
         val found = store.thread(rootId, address)
+            .filterNot { it.isExpired() }
         if (opened == null) return found
         val older = threadRef(opened).root?.takeIf { it != rootId && it != address }?.let { store.thread(it) }.orEmpty()
+            .filterNot { it.isExpired() }
         return (found + older + listOfNotNull(store.subject(opened), opened)).distinctBy { it.id }.sortedBy { it.createdAt }
     }
 
@@ -2886,6 +2912,7 @@ class Core(
         val active = signer.value ?: return
         if (active is ReadOnlySigner) return
         val text = noteDraft()
+        if (holdsPrivateKey(text)) return
         val sent = prefs.getString("note_draft_sent", "").orEmpty()
         if (text == sent) return
         // Marked at once, so leaving the screen right after posting doesn't send the same again.
@@ -2914,12 +2941,6 @@ class Core(
                 if (prefs.getString("note_draft_sent", "") == text) prefs.edit().putString("note_draft_sent", sent).apply()
             }
         }
-    }
-
-    /** Forgets the unfinished note once it's posted, here and on your relays. */
-    fun clearNoteDraft() {
-        prefs.edit().remove("note_draft").putLong("note_draft_at", nowSeconds()).apply()
-        sendNoteDraft()
     }
 
     /**

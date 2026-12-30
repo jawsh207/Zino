@@ -6,6 +6,7 @@
  */
 package app.struthio.nostr.ui
 
+import app.struthio.nostr.core.holdsPrivateKey
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableIntStateOf
@@ -293,6 +294,33 @@ fun ChatScreen(room: String) {
             }
         }
     }
+    // Asks before a message with a private key in it goes out.
+    var confirmKey by remember { mutableStateOf(false) }
+
+    /** Sends what's in the box, putting it back if that fails. */
+    fun send() {
+        sending = true
+        // Taken out of the box at once, so what's typed next isn't cleared with it.
+        val sent = text
+        val (answered, name) = replyTo to newSubject
+        text = ""
+        replyTo = null
+        newSubject = null
+        core.scope.act(nav) {
+            try {
+                core.sendMessage(members, sent.trim(), answered, name)
+            } catch (e: Exception) {
+                text = if (text.isBlank()) sent else "$sent\n$text"
+                if (replyTo == null) replyTo = answered
+                if (newSubject == null) newSubject = name
+                // The screen may be gone; then this is all that's left of it.
+                if (core.unsentText(where).isBlank()) core.keepUnsent(where, sent)
+                throw e
+            } finally {
+                sending = false
+            }
+        }
+    }
     // A recording that couldn't be sent.
     var unsent by remember { mutableStateOf<Recording?>(null) }
 
@@ -406,27 +434,7 @@ fun ChatScreen(room: String) {
                 )
                 FilledIconButton(
                     onClick = {
-                        sending = true
-                        // Taken out of the box at once, so what's typed next isn't cleared with it.
-                        val sent = text
-                        val (answered, name) = replyTo to newSubject
-                        text = ""
-                        replyTo = null
-                        newSubject = null
-                        core.scope.act(nav) {
-                            try {
-                                core.sendMessage(members, sent.trim(), answered, name)
-                            } catch (e: Exception) {
-                                text = if (text.isBlank()) sent else "$sent\n$text"
-                                if (replyTo == null) replyTo = answered
-                                if (newSubject == null) newSubject = name
-                                // The screen may be gone; then this is all that's left of it.
-                                if (core.unsentText(where).isBlank()) core.keepUnsent(where, sent)
-                                throw e
-                            } finally {
-                                sending = false
-                            }
-                        }
+                        if (holdsPrivateKey(text)) confirmKey = true else send()
                     },
                     enabled = text.isNotBlank() && !sending,
                 ) { Icon(Icons.AutoMirrored.Rounded.Send, str(R.string.send)) }
@@ -451,6 +459,20 @@ fun ChatScreen(room: String) {
             recording = false
             sendVoice(voice)
         }
+    }
+    if (confirmKey) {
+        AlertDialog(
+            onDismissRequest = { confirmKey = false },
+            title = { Text(str(R.string.send_a_private_key)) },
+            text = { Text(str(R.string.this_message_has_a_private_key)) },
+            confirmButton = {
+                TextButton({
+                    confirmKey = false
+                    send()
+                }) { Text(str(R.string.send_anyway), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton({ confirmKey = false }) { Text(str(R.string.cancel)) } },
+        )
     }
     if (renaming) {
         var name by remember { mutableStateOf(newSubject ?: subject.orEmpty()) }

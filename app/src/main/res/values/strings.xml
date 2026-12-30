@@ -261,6 +261,10 @@
     <string name="play_on_x">Play on %1$s</string>
     <string name="play_video">Play video</string>
     <string name="pause_video">Pause video</string>
+    <string name="send_a_private_key">Send a private key?</string>
+    <string name="send_anyway">Send anyway</string>
+    <string name="that_has_a_private_key_in_it">That has a private key in it, so it was not posted. Anyone with the key controls the account.</string>
+    <string name="that_is_a_private_key_not_searched">That\'s a private key. It wasn\'t searched for or sent anywhere. Don\'t share it.</string>
     <string name="the_payment_did_not_go_through">The payment did not go through.</string>
     <string name="the_payment_may_have_been_sent">Your wallet hasn\'t confirmed this payment. It may have gone through, so check your wallet before paying again.</string>
     <string name="the_signer_app_did_not_answer">The signer app did not answer.</string>
@@ -268,11 +272,13 @@
     <string name="the_signer_app_refused">You turned this down in the signer app.</string>
     <string name="this_list_has_changed">This list has changed since you opened it. Check it, then save again.</string>
     <string name="this_list_uses_an_old_format">This list has private entries in an old format, so Zino will not change it. Save it again in an app that uses the new format first.</string>
+    <string name="this_message_has_a_private_key">This message has a private key in it. Whoever reads it can control that account for good.</string>
     <string name="this_zap_is_split">This zap is split between several people, and each share has its own invoice. Pay them one at a time.</string>
     <string name="time_now">now</string>
     <string name="time_x_days">%1$sd</string>
     <string name="time_x_hours">%1$sh</string>
     <string name="time_x_minutes">%1$sm</string>
+    <string name="undo_boost">Undo boost</string>
     <string name="video_back">Back 10 seconds</string>
     <string name="video_forward">Forward 10 seconds</string>
     <string name="plays_youtube_peertube_invidious_piped_and">Plays YouTube, PeerTube, Invidious, Piped and similar videos in notes. Nothing loads until you tap play, then that site can see your IP address and what you watch</string>

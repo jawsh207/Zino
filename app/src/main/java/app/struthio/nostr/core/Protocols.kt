@@ -217,7 +217,7 @@ fun parseContent(content: String): List<Part> {
     return parts
 }
 
-private val BARE_ENTITY = Regex("""(?<![\w:/])(npub|note|nevent|nprofile)1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{20,}""")
+private val BARE_ENTITY = Regex("""(?<![\w:/])(npub|note|nevent|nprofile|naddr)1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{20,}""")
 
 /** Turns pasted entities into NIP-21 URIs and returns the content with the p and q tags they need (NIP-27, NIP-18). */
 fun prepareContent(text: String): Pair<String, Tags> {
@@ -231,6 +231,11 @@ fun prepareContent(text: String): Pair<String, Tags> {
                     tags += listOf("q", e.id, e.relays.firstOrNull() ?: "", e.author ?: "").dropLastWhile { it.isEmpty() }
                     e.author?.let { tags += listOf("p", it) }
                 }
+                // An article or list is quoted by its address, which already names its author.
+                is Entity.Address -> {
+                    tags += listOf("q", "${e.kind}:${e.author}:${e.identifier}", e.relays.firstOrNull() ?: "").dropLastWhile { it.isEmpty() }
+                    tags += listOf("p", e.author)
+                }
                 else -> Unit
             }
             is Part.Tag -> tags += listOf("t", part.tag.lowercase())
@@ -243,8 +248,8 @@ fun prepareContent(text: String): Pair<String, Tags> {
 // Endings Android can show, before any query or fragment (some apps add "#m=image/jpeg&dim=...").
 private val IMAGE_EXT = Regex(""".*\.(jpe?g|png|webp|gif|avif|heic|heif|bmp)([?#].*)?$""", RegexOption.IGNORE_CASE)
 
-/** An image or video address, with its shape and blurred preview (blurhash) if the post gives them. */
-data class Media(val url: String, val aspect: Float?, val blurhash: String? = null)
+/** An image's address, with its shape, blurred preview (blurhash) and description if the post gives them. */
+data class Media(val url: String, val aspect: Float?, val blurhash: String? = null, val alt: String? = null)
 
 /**
  * Width over height from a `dim` value like "800x600", or null if it isn't a usable shape. Anyone can
@@ -258,13 +263,14 @@ fun aspectOf(dim: String?): Float? {
 
 /** Images in a note: NIP-92 imeta first, then URLs that look like images. */
 fun noteImages(event: Event): List<Media> {
-    val meta = HashMap<String, Triple<String?, Float?, String?>>()
+    val meta = HashMap<String, Pair<String?, Media>>()
     for (tag in event.tags) {
         if (tag.isEmpty() || tag[0] != "imeta") continue
         var url: String? = null
         var mime: String? = null
         var aspect: Float? = null
         var blurhash: String? = null
+        var alt: String? = null
         for (entry in tag.drop(1)) {
             val at = entry.indexOf(' ')
             if (at < 0) continue
@@ -274,16 +280,17 @@ fun noteImages(event: Event): List<Media> {
                 "m" -> mime = value
                 "blurhash" -> blurhash = value.trim().takeIf { it.isNotEmpty() }
                 "dim" -> aspect = aspectOf(value)
+                "alt" -> alt = value.trim().takeIf { it.isNotEmpty() }
             }
         }
-        url?.let { meta[it] = Triple(mime, aspect, blurhash) }
+        url?.let { meta[it] = mime to Media(it, aspect, blurhash, alt) }
     }
     return parseContent(event.content).filterIsInstance<Part.Link>().mapNotNull { link ->
         val info = meta[link.url]
         when {
-            info?.first?.startsWith("image/") == true -> Media(link.url, info.second, info.third)
+            info?.first?.startsWith("image/") == true -> info.second
             info?.first != null -> null
-            IMAGE_EXT.matches(link.url) -> Media(link.url, info?.second, info?.third)
+            IMAGE_EXT.matches(link.url) -> info?.second ?: Media(link.url, null)
             else -> null
         }
     }.distinct()
@@ -363,15 +370,18 @@ fun bolt11Msats(invoice: String): Long? {
     val digits = match.groupValues[1]
     if (digits.isEmpty()) return null
     val amount = digits.toLongOrNull() ?: return null
-    return when (match.groupValues[2]) {
-        "" -> amount * 100_000_000_000L
-        "m" -> amount * 100_000_000L
-        "u" -> amount * 100_000L
-        "n" -> amount * 100L
-        "p" -> if (amount % 10 == 0L) amount / 10 else null
-        else -> null
+    val unit = when (match.groupValues[2]) {
+        "" -> 100_000_000_000L
+        "m" -> 100_000_000L
+        "u" -> 100_000L
+        "n" -> 100L
+        else -> return if (amount % 10 == 0L) amount / 10 else null
     }
+    // More bitcoin than there will ever be isn't an amount, and multiplied it would wrap to a small one.
+    return if (amount <= MAX_MSATS / unit) amount * unit else null
 }
+
+private const val MAX_MSATS = 21_000_000L * 100_000_000_000L
 
 /** A validated view of a NIP-57 zap receipt. The provider key still has to be checked against the recipient's LNURL. */
 data class Zap(

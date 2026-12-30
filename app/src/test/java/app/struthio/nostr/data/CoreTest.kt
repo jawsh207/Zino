@@ -1,5 +1,6 @@
 package app.struthio.nostr.data
 
+import app.struthio.nostr.core.Nip19
 import app.struthio.nostr.R
 import app.struthio.nostr.core.Draft
 import app.struthio.nostr.core.Keys
@@ -300,5 +301,44 @@ class CoreTest {
         assertThrows(UserError::class.java) { runBlocking { core.setInList("x", "Old", bob.pubkey, true) } }
         assertThrows(UserError::class.java) { runBlocking { core.saveDmRelays(listOf("wss://new.example")) } }
         assertEquals(0, core.store.outgoingCount())
+    }
+
+    @Test
+    fun aPrivateKeyIsNeverPublished() {
+        core.signer.value = alice
+        val nsec = Nip19.nsec(Keys.generate())
+        assertThrows(UserError::class.java) { runBlocking { core.postNote("my key $nsec") } }
+        assertThrows(UserError::class.java) { runBlocking { core.publish(Draft(alice.pubkey, nowSeconds(), Kind.NOTE, listOf(listOf("subject", nsec)), "hi")) } }
+        assertEquals(0, core.store.outgoingCount())
+    }
+
+    @Test
+    fun aPostIsNotBoostedTwice() = runBlocking {
+        core.signer.value = alice
+        val post = bob.signNow(Draft(bob.pubkey, nowSeconds(), Kind.NOTE, emptyList(), "hello"))
+        val boost = alice.signNow(Draft(alice.pubkey, nowSeconds(), Kind.REPOST, listOf(listOf("e", post.id), listOf("p", bob.pubkey)), ""))
+        val theirs = bob.signNow(Draft(bob.pubkey, nowSeconds(), Kind.REPOST, listOf(listOf("e", post.id)), ""))
+        core.store.insert(listOf(post, boost, theirs).map { it to "wss://relay.example" })
+        assertEquals(listOf(boost.id), core.store.myBoosts(post.id, alice.pubkey).map { it.id })
+        core.boost(post)
+        assertEquals(0, core.store.outgoingCount())
+        // Taking it back, as unboost asks relays to.
+        val undo = alice.signNow(Draft(alice.pubkey, nowSeconds(), Kind.DELETION, listOf(listOf("e", boost.id), listOf("k", "6")), ""))
+        core.store.insert(listOf(undo to "wss://relay.example"))
+        assertTrue(core.store.myBoosts(post.id, alice.pubkey).isEmpty())
+    }
+
+    @Test
+    fun expiredRepliesAreLeftOut() {
+        val post = alice.signNow(Draft(alice.pubkey, nowSeconds(), Kind.NOTE, emptyList(), "hello"))
+        val reply = { text: String, ends: Long ->
+            val tags = listOf(listOf("e", post.id, "", "root"), listOf("p", alice.pubkey), listOf("expiration", ends.toString()))
+            bob.signNow(Draft(bob.pubkey, nowSeconds(), Kind.NOTE, tags, text))
+        }
+        val gone = reply("gone", nowSeconds() - 10)
+        val here = reply("here", nowSeconds() + 1000)
+        core.store.insert(listOf(post, gone, here).map { it to "wss://relay.example" })
+        assertEquals(setOf(post.id, here.id), core.storedThread(post.id, post).map { it.id }.toSet())
+        assertEquals(listOf(here.id), core.visibleAlerts(alice.pubkey, 10).map { it.event.id })
     }
 }

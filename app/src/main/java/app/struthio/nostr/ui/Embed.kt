@@ -162,10 +162,11 @@ private fun EmbedPlayer(embed: VideoEmbed) {
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                 webViewClient = object : WebViewClient() {
-                    // Anything the player tries to navigate to opens in the browser instead.
+                    // A link tapped in the player opens in the browser instead. The page can't open
+                    // anything by itself, nor another app by an address of its own kind.
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         if (request.isForMainFrame) {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                            if (request.hasGesture() && request.url.scheme == "https") runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
                             return true
                         }
                         return false

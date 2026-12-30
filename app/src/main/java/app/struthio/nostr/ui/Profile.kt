@@ -5,6 +5,7 @@
  */
 package app.struthio.nostr.ui
 
+import app.struthio.nostr.core.looksLikePrivateKey
 import app.struthio.nostr.str
 import app.struthio.nostr.R
 import android.net.Uri
@@ -386,18 +387,24 @@ fun PeopleScreen(screen: Screen.People) {
     }
 }
 
-/** People matching what was typed: an npub or nprofile, a NIP-05 address, or a name. Follows come first. */
+/**
+ * People matching what was typed: an npub or nprofile, a NIP-05 address, or a name. Follows come
+ * first. What's typed goes to the search relays, except a private key pasted by mistake.
+ */
 @Composable
 fun rememberPeople(query: String): List<String> {
     val core = LocalCore.current
+    val nav = LocalNav.current
     val text = query.trim()
     val exact = remember(text) { (Nip19.decode(text.removePrefix("nostr:")) as? Entity.Profile)?.pubkey }
     var owner by remember(text) { mutableStateOf<String?>(null) }
     val named by liveQuery(emptyList(), text) {
         if (text.length >= 2) core.store.searchProfiles(text, 12).map { it.pubkey } else emptyList()
     }
+    val secret = looksLikePrivateKey(text)
+    LaunchedEffect(secret) { if (secret) nav.say(str(R.string.that_is_a_private_key_not_searched)) }
     LaunchedEffect(text) {
-        if (exact != null || text.length < 3) return@LaunchedEffect
+        if (secret || exact != null || text.length < 3) return@LaunchedEffect
         delay(500)
         owner = core.resolveAddress(text)
         core.pool.query(
