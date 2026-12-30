@@ -133,14 +133,29 @@ private fun MissingPost(loading: Boolean, onRetry: () -> Unit) {
     }
 }
 
+/** Says a post couldn't be found, with a button to look again. */
+@Composable
+private fun NotFound(onRetry: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(str(R.string.couldn_t_find_that_post), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onRetry) { Text(str(R.string.retry)) }
+    }
+}
+
 /** A post with its replies, and a box to reply to it or to any reply. */
 @Composable
 fun ThreadScreen(screen: Screen.Thread) {
     val core = LocalCore.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
-    val focus by produceState<Event?>(core.store.event(screen.id), screen.id) {
+    // Counts up to look for the post again; [missing] says it couldn't be found.
+    var asks by remember(screen.id) { mutableIntStateOf(0) }
+    var missing by remember(screen.id) { mutableStateOf(false) }
+    val stored = remember(screen.id) { core.store.event(screen.id) }
+    val focus by produceState(stored, screen.id, asks) {
+        missing = false
         value = core.fetchEvent(screen.id, screen.relays, screen.author)
+        missing = value == null
     }
     var root by remember(screen.id) { mutableStateOf<String?>(null) }
     var loading by remember(screen.id) { mutableStateOf(true) }
@@ -171,12 +186,31 @@ fun ThreadScreen(screen: Screen.Thread) {
     val notes = remember(shown, rootId) { rootId?.let { threadOrder(shown, it) }.orEmpty() }
     val draft = remember { NoteDraft() }
     var sending by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
     val attached = remember { mutableStateListOf<Upload>() }
     var invoice by remember { mutableStateOf<Invoice?>(null) }
     var invoicing by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var replyTo by remember(screen.id) { mutableStateOf<Event?>(null) }
     val target = replyTo ?: focus
+    // A recording that couldn't be sent, with the post it answers.
+    var unsent by remember { mutableStateOf<Pair<Event, Recording>?>(null) }
+
+    /** Sends a voice reply (NIP-A0), which goes out on its own; anything typed stays in the box. */
+    fun sendVoice(parent: Event, voice: Recording) {
+        sending = true
+        unsent = parent to voice
+        scope.act(nav) {
+            try {
+                core.replyVoice(parent, voice.bytes, voice.seconds, voice.waveform)
+                unsent = null
+                replyTo = null
+                nav.say(str(R.string.voice_message_posted))
+            } finally {
+                sending = false
+            }
+        }
+    }
     val list = remember(notes, focus) { notes.ifEmpty { listOfNotNull(focus?.let { it to 0 }) } }
     val rows = remember(list) { list.withIndex().associate { (index, row) -> row.first.id to index } }
     val listState = rememberLazyListState()
@@ -220,7 +254,9 @@ fun ThreadScreen(screen: Screen.Thread) {
 
     Column(Modifier.fillMaxSize().imePadding()) {
         BackBar(if (focus?.kind == Kind.ARTICLE) str(R.string.article) else str(R.string.thread))
-        if (focus == null) {
+        if (missing) {
+            NotFound { asks++ }
+        } else if (focus == null) {
             Loading(Modifier.fillMaxWidth().weight(1f))
         } else {
             LazyColumn(
@@ -270,6 +306,7 @@ fun ThreadScreen(screen: Screen.Thread) {
                 target?.let { note ->
                     ReplyTarget(note, onClear = if (replyTo != null && note.id != focus?.id) ({ replyTo = null }) else null)
                 }
+                unsent?.takeIf { !sending }?.let { (parent, voice) -> UnsentVoice({ sendVoice(parent, voice) }) { unsent = null } }
                 AttachedImages(attached) { attached.remove(it) }
                 invoice?.let { AttachedInvoice(it) { invoice = null } }
                 Row(
@@ -277,7 +314,7 @@ fun ThreadScreen(screen: Screen.Thread) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    AttachMenuButton(!sending, { attached += it }, onVoice = { recording = true }, onInvoice = { invoicing = true })
+                    AttachMenuButton(!sending, { uploading = it }, { attached += it }, onVoice = { recording = true }, onInvoice = { invoicing = true })
                     NoteField(draft, str(R.string.add_a_comment), Modifier.weight(1f).focusRequester(field), maxLines = 4)
                     FilledIconButton(
                         onClick = {
@@ -295,7 +332,7 @@ fun ThreadScreen(screen: Screen.Thread) {
                                 }
                             }
                         },
-                        enabled = (draft.value.text.isNotBlank() || attached.isNotEmpty() || invoice != null) && !sending,
+                        enabled = (draft.value.text.isNotBlank() || attached.isNotEmpty() || invoice != null) && !sending && !uploading,
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.Send, str(R.string.send))
                     }
@@ -310,21 +347,10 @@ fun ThreadScreen(screen: Screen.Thread) {
             invoice = it
         }
     }
-    // A voice reply (NIP-A0) goes out on its own; anything typed stays in the box.
     if (recording) {
         VoiceRecorderSheet(onDismiss = { recording = false }) { voice ->
             recording = false
-            val parent = target ?: return@VoiceRecorderSheet
-            sending = true
-            scope.act(nav) {
-                try {
-                    core.replyVoice(parent, voice.bytes, voice.seconds, voice.waveform)
-                    replyTo = null
-                    nav.say(str(R.string.voice_message_posted))
-                } finally {
-                    sending = false
-                }
-            }
+            target?.let { sendVoice(it, voice) }
         }
     }
 }
@@ -369,9 +395,10 @@ fun ComposeScreen(quoteId: String?) {
     val core = LocalCore.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
-    val draft = remember { NoteDraft(if (quoteId == null) core.noteDraft() else "") }
+    val draft = remember { NoteDraft(if (quoteId == null) core.noteDraft() else "", core::storedName) }
     var sending by remember { mutableStateOf(false) }
     var sensitive by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
     val attached = remember { mutableStateListOf<Upload>() }
     var poll by remember { mutableStateOf<PollDraft?>(null) }
     var recording by remember { mutableStateOf(false) }
@@ -387,18 +414,55 @@ fun ComposeScreen(quoteId: String?) {
     }
     val text = draft.value.text
     if (quoteId == null) {
-        // Saved as it is typed, so leaving the screen or the app loses nothing.
+        // What was last kept. Only a change made here is, so just looking doesn't write a draft anew.
+        val kept = remember { arrayOf(draft.stored()) }
+
+        /** Keeps what's written on the phone, if it changed. */
+        fun keep() {
+            val now = draft.stored()
+            if (now == kept[0]) return
+            kept[0] = now
+            if (now != core.noteDraft()) core.keepNoteDraft(now)
+        }
+        // Saved as it is typed, so leaving the app loses nothing.
         LaunchedEffect(text) {
             delay(400)
-            if (text != core.noteDraft()) core.keepNoteDraft(text)
+            keep()
         }
-        // Your other devices get it when you leave (NIP-37).
+        // The last words typed are kept too when you leave, and your other devices get it all (NIP-37).
         DisposableEffect(Unit) {
-            onDispose { core.sendNoteDraft() }
+            onDispose {
+                keep()
+                core.sendNoteDraft()
+            }
         }
     }
-    val quoted by produceState<Event?>(null, quoteId) {
-        if (quoteId != null) value = core.fetchEvent(quoteId)
+    // Counts up to look for the quoted post again; [missing] says it couldn't be found.
+    var asks by remember { mutableIntStateOf(0) }
+    var missing by remember { mutableStateOf(false) }
+    val quoted by produceState<Event?>(null, quoteId, asks) {
+        if (quoteId != null) {
+            missing = false
+            value = core.fetchEvent(quoteId)
+            missing = value == null
+        }
+    }
+    // A recording that couldn't be posted.
+    var unsent by remember { mutableStateOf<Recording?>(null) }
+
+    /** Posts a voice message, which is a post of its own. */
+    fun sendVoice(voice: Recording) {
+        sending = true
+        unsent = voice
+        scope.act(nav) {
+            try {
+                core.postVoice(voice.bytes, voice.seconds, voice.waveform)
+                unsent = null
+                nav.say(str(R.string.voice_message_posted))
+            } finally {
+                sending = false
+            }
+        }
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         BackBar(if (quoteId == null) str(R.string.new_note) else str(R.string.quote_note)) {
@@ -411,7 +475,7 @@ fun ComposeScreen(quoteId: String?) {
                             val body = withInvoice(draft.finalText(core::mentionRelays), invoice)
                             val building = poll
                             if (building != null) {
-                                core.postPoll(body, building.filled, building.multiple, building.days?.let { nowSeconds() + it * 86400L })
+                                core.postPoll(body, building.filled, building.multiple, building.days?.let { nowSeconds() + it * 86400L }, sensitive)
                             } else if (target != null) core.quote(target, body, attached.toList()) else core.postNote(body, attached.toList(), sensitive)
                             if (quoteId == null) {
                                 core.clearNoteDraft()
@@ -423,7 +487,7 @@ fun ComposeScreen(quoteId: String?) {
                         }
                     }
                 },
-                enabled = !sending && (quoteId == null || quoted != null) &&
+                enabled = !sending && !uploading && (quoteId == null || quoted != null) &&
                     (poll?.let { text.isNotBlank() && it.filled.size >= 2 } ?: (text.isNotBlank() || attached.isNotEmpty() || invoice != null)),
                 modifier = Modifier.padding(end = 8.dp),
             ) { Text(if (sending) str(R.string.posting_2) else str(R.string.post)) }
@@ -433,17 +497,10 @@ fun ComposeScreen(quoteId: String?) {
         if (recording) {
             VoiceRecorderSheet(onDismiss = { recording = false }) { voice ->
                 recording = false
-                sending = true
-                scope.act(nav) {
-                    try {
-                        core.postVoice(voice.bytes, voice.seconds, voice.waveform)
-                        nav.say(str(R.string.voice_message_posted))
-                    } finally {
-                        sending = false
-                    }
-                }
+                sendVoice(voice)
             }
         }
+        unsent?.takeIf { !sending }?.let { voice -> UnsentVoice({ sendVoice(voice) }) { unsent = null } }
         if (invoicing) {
             InvoiceSheet({ invoicing = false }) {
                 invoicing = false
@@ -453,6 +510,7 @@ fun ComposeScreen(quoteId: String?) {
         poll?.let { PollEditor(it) }
         AttachedImages(attached) { attached.remove(it) }
         invoice?.let { AttachedInvoice(it) { invoice = null } }
+        if (missing) NotFound { asks++ }
         quoted?.let {
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -467,7 +525,7 @@ fun ComposeScreen(quoteId: String?) {
         }
         // Down here, just above the keyboard, as the top bar has no room for all of them.
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).navigationBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
-            if (poll == null) AttachImageButton { attached += it }
+            if (poll == null) AttachImageButton({ uploading = it }) { attached += it }
             if (quoteId == null && poll == null) {
                 IconButton({ recording = true }, enabled = !sending) { Icon(Icons.Rounded.Mic, str(R.string.record_a_voice_message)) }
             }

@@ -48,6 +48,7 @@ import app.struthio.nostr.core.Invoice
 import app.struthio.nostr.core.formatSats
 import app.struthio.nostr.core.nowSeconds
 import app.struthio.nostr.core.parseInvoice
+import app.struthio.nostr.data.Core
 import app.struthio.nostr.data.UserError
 
 /** A BOLT-11 invoice, wherever one appears. Paying always stops to ask first. */
@@ -56,11 +57,11 @@ fun InvoiceCard(invoice: Invoice) {
     val core = LocalCore.current
     val nav = LocalNav.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val connected by core.wallet.connected.collectAsState()
     var confirming by remember(invoice.text) { mutableStateOf(false) }
-    var paying by remember(invoice.text) { mutableStateOf(false) }
-    val paid = core.paidInvoices.containsKey(invoice.text)
+    // Kept outside the card, which goes away when it's scrolled off or its screen is left.
+    val paid = core.paidInvoices[invoice.text] == true
+    val paying = core.paidInvoices[invoice.text] == false
     val left = invoice.expiresAt - nowSeconds()
     val amount = invoice.msats?.let(::formatSats)
     Surface(
@@ -106,32 +107,47 @@ fun InvoiceCard(invoice: Invoice) {
         }
     }
     if (confirming) {
-        AlertDialog(
-            onDismissRequest = { confirming = false },
-            title = { Text(str(R.string.pay_x, amount.orEmpty())) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    invoice.memo?.takeIf { it.isNotBlank() }?.let { Text(it) }
-                    Text(str(R.string.this_pays_from_your_connected_wallet))
-                }
-            },
-            confirmButton = {
-                TextButton({
-                    confirming = false
-                    paying = true
-                    scope.act(nav) {
-                        try {
-                            core.wallet.pay(invoice.text)
-                            core.paidInvoices[invoice.text] = true
-                            nav.say(str(R.string.paid_x, amount.orEmpty()))
-                        } finally {
-                            paying = false
-                        }
-                    }
-                }) { Text(str(R.string.pay)) }
-            },
-            dismissButton = { TextButton({ confirming = false }) { Text(str(R.string.cancel)) } },
-        )
+        PayDialog(invoice, invoice.msats ?: 0L, onDismiss = { confirming = false }) {
+            confirming = false
+            payInvoice(core, nav, invoice)
+        }
+    }
+}
+
+/** Asks before paying an invoice, showing how much goes out ([msats]) and what it's for. */
+@Composable
+internal fun PayDialog(invoice: Invoice, msats: Long, onDismiss: () -> Unit, onPay: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(str(R.string.pay_x, formatSats(msats))) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                invoice.memo?.takeIf { it.isNotBlank() }?.let { Text(it) }
+                Text(str(R.string.this_pays_from_your_connected_wallet))
+            }
+        },
+        confirmButton = { TextButton(onPay) { Text(str(R.string.pay)) } },
+        dismissButton = { TextButton(onDismiss) { Text(str(R.string.cancel)) } },
+    )
+}
+
+/**
+ * Pays an invoice from the connected wallet and says how it went; [msats] is for one that leaves the
+ * amount open. In the app's own scope, so leaving the screen doesn't lose the result.
+ */
+internal fun payInvoice(core: Core, nav: Nav, invoice: Invoice, msats: Long? = null, onEnd: (Boolean) -> Unit = {}) {
+    // On its way: true only once it's paid.
+    core.paidInvoices[invoice.text] = false
+    core.scope.act(nav) {
+        var paid = false
+        try {
+            core.wallet.pay(invoice.text, msats)
+            paid = true
+            nav.say(str(R.string.paid_x, formatSats(msats ?: invoice.msats ?: 0L)))
+        } finally {
+            if (paid) core.paidInvoices[invoice.text] = true else core.paidInvoices.remove(invoice.text)
+            onEnd(paid)
+        }
     }
 }
 

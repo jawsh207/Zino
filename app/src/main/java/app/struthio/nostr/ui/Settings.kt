@@ -435,7 +435,8 @@ fun SettingsScreen() {
                 TextButton({
                     confirmSignOut = false
                     nav.stack.clear()
-                    scope.act(nav) { core.signOut() }
+                    // In the app's own scope: this screen is gone before signing out is done.
+                    core.scope.act(nav) { core.signOut() }
                 }) { Text(str(R.string.sign_out), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton({ confirmSignOut = false }) { Text(str(R.string.cancel)) } },
@@ -487,7 +488,18 @@ fun EditProfileScreen() {
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
     val me = core.me ?: return
-    val current = remember { runCatching { JSONObject(core.profiles[me]?.raw ?: "{}") }.getOrDefault(JSONObject()) }
+    // What the fields start from. Only what's changed from it is sent, so a copy that's missing or
+    // out of date can't blank or undo anything. Without a stored one, relays are asked first.
+    var start by remember { mutableStateOf(core.profiles[me]?.let { runCatching { JSONObject(it.raw) }.getOrNull() }) }
+    LaunchedEffect(Unit) { if (start == null) start = core.ownProfile() }
+    val current = start
+    if (current == null) {
+        Column(Modifier.fillMaxSize()) {
+            BackBar(str(R.string.edit_profile))
+            Loading(Modifier.fillMaxWidth().padding(48.dp))
+        }
+        return
+    }
     var name by remember { mutableStateOf(current.optString("name")) }
     var displayName by remember { mutableStateOf(current.optString("display_name")) }
     var about by remember { mutableStateOf(current.optString("about")) }
@@ -577,10 +589,13 @@ fun EditProfileScreen() {
                                     mapOf(
                                         "name" to name, "display_name" to displayName, "about" to about,
                                         "picture" to picture, "banner" to banner, "website" to website, "nip05" to nip05, "lud16" to lud16,
-                                    ),
+                                    ).filter { (field, value) -> value.trim() != current.optString(field).trim() },
                                 )
                                 if (loadedStatus != null && status.trim() != loadedStatus) core.setStatus(status)
-                                if (loadedIdentities != null && identities.toList() != loadedIdentities) core.setIdentities(identities.toList())
+                                val linked = loadedIdentities.orEmpty()
+                                if (loadedIdentities != null && identities.toSet() != linked.toSet()) {
+                                    core.changeIdentities(added = identities - linked.toSet(), removed = linked - identities.toSet())
+                                }
                                 val before = loadedPayments.orEmpty()
                                 if (loadedPayments != null && payments.toSet() != before.toSet()) {
                                     core.changePaymentTargets(added = payments - before.toSet(), removed = before - payments.toSet())
@@ -977,7 +992,6 @@ private fun RemoteSignInSheet(onDismiss: () -> Unit) {
 private fun VanishDialog(onDismiss: () -> Unit) {
     val core = LocalCore.current
     val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
     var reason by remember { mutableStateOf("") }
     var typed by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
@@ -1003,7 +1017,8 @@ private fun VanishDialog(onDismiss: () -> Unit) {
             TextButton(
                 {
                     sending = true
-                    scope.act(nav) {
+                    // In the app's own scope, as signing out closes this screen before it's done.
+                    core.scope.act(nav) {
                         try {
                             val taken = core.requestVanish(reason)
                             nav.say(if (taken > 0) str(R.string.sent_to_x_relays_signing_out, taken) else str(R.string.no_relay_took_the_request_try))

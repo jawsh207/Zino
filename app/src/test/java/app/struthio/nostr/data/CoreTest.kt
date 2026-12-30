@@ -208,4 +208,24 @@ class CoreTest {
         // Lists, reports and sealed messages waiting to be sent go nowhere else.
         listOf(Kind.MUTES, Kind.FOLLOWS, Kind.REPORT, Kind.GIFT_WRAP).forEach { assertTrue(core.inboxesFor(tagging(it), emptySet()).isEmpty()) }
     }
+
+    @Test
+    fun aBoostOfAMutedPersonIsHidden() {
+        val boost = { kind: Int, author: String ->
+            alice.signNow(Draft(alice.pubkey, nowSeconds(), kind, listOf(listOf("e", "a".repeat(64)), listOf("p", author)), ""))
+        }
+        core.muted.value = setOf(bob.pubkey)
+        assertTrue(core.hides(boost(Kind.REPOST, bob.pubkey)))
+        assertTrue(core.hides(boost(Kind.GENERIC_REPOST, bob.pubkey)))
+        assertFalse(core.hides(boost(Kind.REPOST, "c".repeat(64))))
+        // A post that only mentions them stays.
+        assertFalse(core.hides(boost(Kind.NOTE, bob.pubkey)))
+    }
+
+    @Test
+    fun aPollCanBeMarkedSensitive() = runBlocking {
+        core.signer.value = alice
+        val poll = core.postPoll("which?", listOf("one", "two"), multiple = false, endsAt = null, sensitive = true)
+        assertTrue(poll.tags.any { it.first() == "content-warning" })
+    }
 }

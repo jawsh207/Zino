@@ -64,6 +64,8 @@ object Markdown {
         while (i < lines.size) {
             val line = lines[i]
             val trimmed = line.trim()
+            // Matching these against a line of any length could take very long.
+            val short = line.length <= MAX_MARKED_LINE
             when {
                 fence.containsMatchIn(line) -> {
                     flush()
@@ -74,20 +76,21 @@ object Markdown {
                     blocks += Block.Code(code.joinToString("\n"))
                 }
                 trimmed.isEmpty() -> flush()
-                heading.matches(trimmed) -> {
+                short && heading.matches(trimmed) -> {
                     flush()
                     val m = heading.find(trimmed)!!
                     blocks += Block.Heading(m.groupValues[1].length, inline(m.groupValues[2]))
                 }
-                rule.matches(line) -> {
+                short && rule.matches(line) -> {
                     flush()
                     blocks += Block.Rule
                 }
-                image.matches(trimmed) -> {
+                short && image.matches(trimmed) -> {
                     flush()
                     val m = image.find(trimmed)!!
                     val url = m.groupValues[2]
-                    if (url.startsWith("https://") || url.startsWith("http://")) blocks += Block.Image(url, m.groupValues[1])
+                    // Pictures only load over https, which nearly every site that has http offers too.
+                    if (url.startsWith("https://") || url.startsWith("http://")) blocks += Block.Image(url.replaceFirst("http://", "https://"), m.groupValues[1])
                 }
                 trimmed.startsWith(">") -> {
                     flush()
@@ -99,7 +102,7 @@ object Markdown {
                     blocks += Block.Quote(inline(quoted.joinToString(" ").trim()))
                     continue
                 }
-                bullet.matches(line) && !rule.matches(line) -> {
+                bullet.matches(line) -> {
                     flush()
                     val m = bullet.find(line)!!
                     blocks += Block.Item("•", depthOf(m.groupValues[1]), inline(m.groupValues[3]))
@@ -143,7 +146,6 @@ object Markdown {
         var i = 0
         while (i < text.length) {
             val c = text[i]
-            val rest = text.substring(i)
             when {
                 c == '\\' && i + 1 < text.length && text[i + 1] in "\\`*_[]()#+-.!~>" -> {
                     buffer.append(text[i + 1])
@@ -158,13 +160,13 @@ object Markdown {
                         continue
                     }
                 }
-                rest.startsWith("**") || rest.startsWith("__") -> {
+                text.startsWith("**", i) || text.startsWith("__", i) -> {
                     emit()
                     bold = !bold
                     i += 2
                     continue
                 }
-                rest.startsWith("~~") -> {
+                text.startsWith("~~", i) -> {
                     emit()
                     strike = !strike
                     i += 2
@@ -176,7 +178,7 @@ object Markdown {
                     i++
                     continue
                 }
-                c == '!' && rest.startsWith("![") -> {
+                c == '!' && text.startsWith("![", i) -> {
                     // An image inside a paragraph shows as its description, linked.
                     val link = linkAt(text, i + 1)
                     if (link != null) {
@@ -193,7 +195,7 @@ object Markdown {
                         continue
                     }
                 }
-                rest.startsWith("https://") || rest.startsWith("http://") || rest.startsWith("nostr:") -> {
+                text.startsWith("https://", i) || text.startsWith("http://", i) || text.startsWith("nostr:", i) -> {
                     val end = text.indexOfFirst(i) { it.isWhitespace() || it in ")]>\"" }.let { if (it < 0) text.length else it }
                     val url = text.substring(i, end).trimEnd('.', ',', ';', ':', '!', '?')
                     emit(Span(url, bold, italic, link = url))
@@ -224,26 +226,48 @@ object Markdown {
     }
 
     /**
+     * Where the bracket opened at [start] closes, stepping over any pairs inside it, or -1. It looks
+     * only so far, so text full of open brackets doesn't have the rest of it read for each one.
+     */
+    private fun closing(text: String, start: Int, open: Char, close: Char): Int {
+        var depth = 0
+        var j = start
+        while (j < minOf(text.length, start + MAX_LINK)) {
+            when (text[j]) {
+                '\\' -> j++
+                open -> depth++
+                close -> if (--depth == 0) return j
+            }
+            j++
+        }
+        return -1
+    }
+
+    /**
      * `[text](url)` at [start]: the text, the url and where it ends. Also `[text][nostr:…]`, as the
      * NIP-23 example writes links to notes.
      */
     private fun linkAt(text: String, start: Int): Triple<String, String, Int>? {
-        val labelEnd = text.indexOf(']', start + 1)
-        if (labelEnd > start && text.startsWith("[", labelEnd + 1)) {
-            val refEnd = text.indexOf(']', labelEnd + 2)
+        val labelEnd = closing(text, start, '[', ']')
+        if (labelEnd < 0) return null
+        // A linked picture shows as the picture's description.
+        val label = text.substring(start + 1, labelEnd).let { if (it.startsWith("![")) it.drop(2).substringBefore(']').ifBlank { "Image" } else it }
+        if (text.startsWith("[", labelEnd + 1)) {
+            val refEnd = closing(text, labelEnd + 1, '[', ']')
             val target = if (refEnd > 0) text.substring(labelEnd + 2, refEnd).trim() else ""
-            if (target.startsWith("nostr:") || target.startsWith("https://")) {
-                return Triple(text.substring(start + 1, labelEnd), target, refEnd + 1)
-            }
+            return if (target.startsWith("nostr:") || target.startsWith("https://")) Triple(label, target, refEnd + 1) else null
         }
-        val close = text.indexOf("](", start)
-        if (close < 0) return null
-        val end = text.indexOf(')', close + 2)
+        if (!text.startsWith("(", labelEnd + 1)) return null
+        val end = closing(text, labelEnd + 1, '(', ')')
         if (end < 0) return null
-        val label = text.substring(start + 1, close)
-        if ('\n' in label) return null
-        val url = text.substring(close + 2, end).trim().substringBefore(' ')
+        val url = text.substring(labelEnd + 2, end).trim().substringBefore(' ')
         if (!(url.startsWith("https://") || url.startsWith("http://") || url.startsWith("nostr:"))) return null
         return Triple(label, url, end + 1)
     }
+
+    /** The longest text or address of a link that's looked for. */
+    private const val MAX_LINK = 2_000
+
+    /** The longest line taken for a heading, a rule or a picture; anything past it is a paragraph. */
+    private const val MAX_MARKED_LINE = 5_000
 }

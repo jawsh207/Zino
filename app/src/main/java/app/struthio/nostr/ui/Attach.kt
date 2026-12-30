@@ -54,9 +54,9 @@ import app.struthio.nostr.data.Upload
 /** The way to add a picture: whether one is uploading now, and [pick] to choose another. */
 private class ImagePicker(val busy: Boolean, val pick: () -> Unit)
 
-/** Picks one image through the system photo picker and uploads it. */
+/** Picks one image through the system photo picker and uploads it. [onBusy] says when that starts and ends, so nothing is posted without it. */
 @Composable
-private fun rememberImagePicker(onUploaded: (Upload) -> Unit): ImagePicker {
+private fun rememberImagePicker(onBusy: (Boolean) -> Unit, onUploaded: (Upload) -> Unit): ImagePicker {
     val core = LocalCore.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
@@ -64,11 +64,13 @@ private fun rememberImagePicker(onUploaded: (Upload) -> Unit): ImagePicker {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             busy = true
+            onBusy(true)
             scope.act(nav) {
                 try {
                     onUploaded(core.media.upload(core.media.prepareImage(uri)))
                 } finally {
                     busy = false
+                    onBusy(false)
                 }
             }
         }
@@ -78,8 +80,8 @@ private fun rememberImagePicker(onUploaded: (Upload) -> Unit): ImagePicker {
 
 /** A button that adds a picture, with a spinner while it uploads. */
 @Composable
-fun AttachImageButton(onUploaded: (Upload) -> Unit) {
-    val picker = rememberImagePicker(onUploaded)
+fun AttachImageButton(onBusy: (Boolean) -> Unit, onUploaded: (Upload) -> Unit) {
+    val picker = rememberImagePicker(onBusy, onUploaded)
     IconButton(picker.pick, enabled = !picker.busy) {
         if (picker.busy) {
             CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -91,8 +93,8 @@ fun AttachImageButton(onUploaded: (Upload) -> Unit) {
 
 /** The + beside the reply box: a picture, a voice message or a Lightning invoice. */
 @Composable
-fun AttachMenuButton(enabled: Boolean, onUploaded: (Upload) -> Unit, onVoice: () -> Unit, onInvoice: () -> Unit) {
-    val picker = rememberImagePicker(onUploaded)
+fun AttachMenuButton(enabled: Boolean, onBusy: (Boolean) -> Unit, onUploaded: (Upload) -> Unit, onVoice: () -> Unit, onInvoice: () -> Unit) {
+    val picker = rememberImagePicker(onBusy, onUploaded)
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton({ open = true }, enabled = enabled && !picker.busy) {

@@ -62,6 +62,7 @@ import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -96,6 +97,7 @@ import app.struthio.nostr.core.Kind
 import app.struthio.nostr.core.Media
 import app.struthio.nostr.core.Nip19
 import app.struthio.nostr.core.Part
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +123,7 @@ import app.struthio.nostr.core.parseList
 import app.struthio.nostr.core.repostedEvent
 import app.struthio.nostr.core.values
 import app.struthio.nostr.core.videoEmbed
+import app.struthio.nostr.data.Profile
 import app.struthio.nostr.data.Stats
 
 /** A list entry: a note, or a boost wrapped around one. */
@@ -135,10 +138,22 @@ fun FeedItem(event: Event, modifier: Modifier = Modifier, shape: Shape = Rounded
             }
         }
         val note = inner ?: return
+        if (hiddenByMutes(note)) return
         NoteCard(note, modifier, boostedBy = event.pubkey, shape = shape)
     } else {
         NoteCard(event, modifier, shape = shape)
     }
+}
+
+/** True if your mutes hide this post, kept up to date as they change. */
+@Composable
+private fun hiddenByMutes(event: Event?): Boolean {
+    val core = LocalCore.current
+    val people by core.muted.collectAsState()
+    val words by core.mutedWords.collectAsState()
+    val tags by core.mutedTags.collectAsState()
+    val threads by core.mutedThreads.collectAsState()
+    return remember(event?.id, people, words, tags, threads) { event != null && core.hides(event) }
 }
 
 /** A post as a card in a feed, with its header, body and buttons. Tapping it opens the thread. */
@@ -203,6 +218,13 @@ private fun BoostLine(pubkey: String) {
     }
 }
 
+/**
+ * What identifies someone under their name: their Nostr address once it's checked (NIP-05), and
+ * until then the start and end of their npub, as anyone can claim any address.
+ */
+internal fun addressLine(pubkey: String, profile: Profile?): String =
+    profile?.takeIf { it.verified }?.nip05?.removePrefix("_@") ?: Nip19.npub(pubkey).let { it.take(12) + "…" + it.takeLast(4) }
+
 /** The author's picture, name, Nostr address and how long ago the post was made. */
 @Composable
 fun NoteHeader(event: Event) {
@@ -231,7 +253,7 @@ fun NoteHeader(event: Event) {
                 )
             }
             Text(
-                profile?.nip05?.removePrefix("_@") ?: Nip19.npub(event.pubkey).let { it.take(12) + "…" + it.takeLast(4) },
+                addressLine(event.pubkey, profile),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -616,21 +638,40 @@ internal fun QuoteCard(ref: Entity) {
     val core = LocalCore.current
     val nav = LocalNav.current
     // A note by id, or an article or editable video by address.
-    val quoted by produceState(
+    val stored = remember(ref) {
         when (ref) {
             is Entity.Note -> core.store.event(ref.id)
             is Entity.Address -> core.store.address(ref.kind, ref.author, ref.identifier)
             else -> null
-        },
-        ref,
-    ) {
-        if (value == null) value = when (ref) {
-            is Entity.Note -> core.fetchEvent(ref.id, ref.relays, ref.author)
-            is Entity.Address -> core.fetchAddress(ref.kind, ref.author, ref.identifier, ref.relays)
-            else -> null
+        }
+    }
+    var missing by remember(ref) { mutableStateOf(false) }
+    val quoted by produceState(stored, ref) {
+        if (value == null) {
+            value = when (ref) {
+                is Entity.Note -> core.fetchEvent(ref.id, ref.relays, ref.author)
+                is Entity.Address -> core.fetchAddress(ref.kind, ref.author, ref.identifier, ref.relays)
+                else -> null
+            }
+            missing = value == null
         }
     }
     val event = quoted
+    var asked by remember(ref) { mutableStateOf(false) }
+    if (hiddenByMutes(event) && !asked) {
+        Surface(
+            onClick = { asked = true },
+            modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Text(str(R.string.hidden_by_your_mutes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(str(R.string.tap_to_show), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+        return
+    }
     Surface(
         onClick = { event?.let { nav.push(screenFor(it)) } ?: (ref as? Entity.Note)?.let { nav.push(Screen.Thread(it.id)) } },
         modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
@@ -639,7 +680,7 @@ internal fun QuoteCard(ref: Entity) {
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             if (event == null) {
-                Text(str(R.string.loading_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(str(if (missing) R.string.couldn_t_find_that_post else R.string.loading_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 LaunchedEffect(event.pubkey) { core.wantProfile(event.pubkey) }
                 Row {
@@ -823,7 +864,8 @@ fun ZapSheet(event: Event?, recipient: String, onDismiss: () -> Unit) {
                     val sats = amount.toLongOrNull() ?: 0
                     if (sats <= 0) return@Button
                     busy = true
-                    scope.act(nav) {
+                    // In the app's own scope, so closing the sheet doesn't lose how the zap went.
+                    core.scope.act(nav) {
                         try {
                             core.setZapDefault(sats)
                             val toPay = core.zap(event, recipient.takeIf { event == null }, sats, comment)
@@ -831,9 +873,11 @@ fun ZapSheet(event: Event?, recipient: String, onDismiss: () -> Unit) {
                                 invoices = toPay
                                 return@act
                             }
+                            // Once the sheet is gone, no other app should open out of nowhere.
+                            if (toPay.isNotEmpty() && !scope.isActive) return@act
                             toPay.forEach(::open)
                             nav.say(str(if (toPay.isEmpty()) R.string.zap_sent else R.string.opened_in_your_wallet_app))
-                            onDismiss()
+                            scope.launch { onDismiss() }
                         } finally {
                             busy = false
                         }

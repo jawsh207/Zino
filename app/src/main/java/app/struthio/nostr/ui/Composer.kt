@@ -25,21 +25,50 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import app.struthio.nostr.core.Entity
 import app.struthio.nostr.core.Nip19
 import app.struthio.nostr.core.Hex
 
-/** Text being written, plus who each @name in it stands for. */
-class NoteDraft(initial: String = "") {
-    var value by mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+/** A link to a person in a saved draft, standing on its own (NIP-27). */
+private val PERSON_LINK = Regex("""(?<![\p{L}\p{N}_])nostr:((?:npub|nprofile)1[02-9ac-hj-np-z]+)(?![\p{L}\p{N}_])""")
+
+/**
+ * Text being written, plus who each @name in it stands for. [initial] is text as a draft keeps it
+ * ([stored]): its links to people become @names again, called what [nameOf] says.
+ */
+class NoteDraft(initial: String = "", nameOf: (String) -> String? = { null }) {
     val mentions: SnapshotStateMap<String, String> = mutableStateMapOf()
+    var value by mutableStateOf(
+        PERSON_LINK.replace(initial) { link ->
+            val pubkey = (Nip19.decode(link.groupValues[1]) as? Entity.Profile)?.pubkey
+            if (pubkey == null) link.value else "@" + mention(nameOf(pubkey).orEmpty(), pubkey)
+        }.let { TextFieldValue(it, TextRange(it.length)) },
+    )
 
     /** The text to publish: chosen @names become NIP-27 references. */
-    fun finalText(relayHint: (String) -> List<String>): String {
-        var text = value.text.trim()
-        mentions.entries.sortedByDescending { it.key.length }.forEach { (name, pubkey) ->
-            text = text.replace("@$name", "nostr:" + Nip19.nprofile(pubkey, relayHint(pubkey)))
+    fun finalText(relayHint: (String) -> List<String>): String =
+        linked { "nostr:" + Nip19.nprofile(it, relayHint(it)) }.trim()
+
+    /** The text to keep as a draft, with who each @name is in it, so that isn't lost with the screen. */
+    fun stored(): String = linked { "nostr:" + Nip19.npub(it) }
+
+    /** The text with [link] in place of each chosen @name, where it stands as a word of its own. */
+    private fun linked(link: (String) -> String): String {
+        if (mentions.isEmpty()) return value.text
+        // Longest first, so @ann_lee isn't taken for @ann.
+        val names = mentions.keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
+        return Regex("""(?<![\p{L}\p{N}_])@($names)(?![\p{L}\p{N}_])""").replace(value.text) { found ->
+            mentions[found.groupValues[1]]?.let(link) ?: found.value
         }
-        return text
+    }
+
+    /** Notes who a name stands for, and gives it as it goes in the text: numbered if someone else here has it. */
+    private fun mention(name: String, pubkey: String): String {
+        val base = name.trim().replace(Regex("""\s+"""), "_").ifEmpty { Nip19.npub(pubkey).take(12) }
+        val label = generateSequence(1) { it + 1 }.map { if (it == 1) base else "${base}_$it" }
+            .first { mentions[it] == null || mentions[it] == pubkey }
+        mentions[label] = pubkey
+        return label
     }
 
     /** Empties the text and its mentions. */
@@ -63,10 +92,9 @@ class NoteDraft(initial: String = "") {
     fun choose(name: String, pubkey: String) {
         val end = value.selection.end
         val start = value.text.lastIndexOf('@', end - 1)
-        val label = name.replace(' ', '_')
+        val label = mention(name, pubkey)
         val text = value.text.substring(0, start) + "@$label " + value.text.substring(end)
         value = TextFieldValue(text, TextRange(start + label.length + 2))
-        mentions[label] = pubkey
     }
 }
 

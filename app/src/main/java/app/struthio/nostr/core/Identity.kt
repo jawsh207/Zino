@@ -48,6 +48,9 @@ data class Identity(val platform: String, val name: String, val proof: String) {
     val label: String
         get() = PLATFORMS[platform] ?: platform
 
+    /** Which account this is, whatever its proof: the same name in other letter case is the same one. */
+    val account: Pair<String, String> get() = platform to name.lowercase()
+
     /** The account as a NIP-39 `i` tag. */
     fun tag(): List<String> = listOf("i", "$platform:$name", proof)
 
@@ -70,15 +73,26 @@ data class Identity(val platform: String, val name: String, val proof: String) {
 /** The accounts a kind 10011 event links. Names are kept as written but compared lowercased. */
 fun parseIdentities(event: Event): List<Identity> {
     if (event.kind != Kind.IDENTITIES) return emptyList()
-    return event.tags.filter { it.size >= 3 && it[0] == "i" }.mapNotNull { tag ->
-        val claim = tag[1]
-        val at = claim.indexOf(':')
-        if (at <= 0 || at == claim.length - 1) return@mapNotNull null
-        val platform = claim.substring(0, at).lowercase()
-        if (!platform.all { it in 'a'..'z' || it in '0'..'9' || it in "._-/" }) return@mapNotNull null
-        val proof = tag[2].trim().let { if (platform == "github") gistId(it) else it }
-        Identity(platform, claim.substring(at + 1).trim(), proof)
-    }.distinctBy { it.platform to it.name.lowercase() }
+    return event.tags.mapNotNull(::identity).distinctBy { it.account }
+}
+
+/** The account an `i` tag links, or null for any other tag. */
+private fun identity(tag: List<String>): Identity? {
+    if (tag.size < 3 || tag[0] != "i") return null
+    val claim = tag[1]
+    val at = claim.indexOf(':')
+    if (at <= 0 || at == claim.length - 1) return null
+    val platform = claim.substring(0, at).lowercase()
+    if (!platform.all { it in 'a'..'z' || it in '0'..'9' || it in "._-/" }) return null
+    val proof = tag[2].trim().let { if (platform == "github") gistId(it) else it }
+    return Identity(platform, claim.substring(at + 1).trim(), proof)
+}
+
+/** Tags with some linked accounts added and others taken out, keeping every other tag as it was. */
+fun withIdentities(tags: Tags, added: List<Identity>, removed: List<Identity>): Tags {
+    // An account added again, as with a new proof, takes the place of the one there.
+    val gone = (added + removed).map { it.account }.toSet()
+    return tags.filterNot { tag -> identity(tag)?.let { it.account in gone } == true } + added.distinctBy { it.account }.map { it.tag() }
 }
 
 /** A gist's ID, also from its whole address (`https://gist.github.com/name/ID`), which people often paste. */

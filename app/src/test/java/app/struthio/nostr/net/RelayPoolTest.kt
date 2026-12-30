@@ -1,5 +1,7 @@
 package app.struthio.nostr.net
 
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.launch
 import app.struthio.nostr.core.Draft
 import app.struthio.nostr.core.Filter
 import app.struthio.nostr.core.Keys
@@ -350,6 +352,18 @@ class RelaySignInTest {
         assertTrue(pool.query(setOf(relay.url), listOf(Filter(kinds = listOf(Kind.NOTE))), 3000) { _, _ -> }.isEmpty())
         delay(300)
         assertEquals(2, relay.requests.get())
+        relay.close()
+    }
+
+    @Test
+    fun aQueryCutShortIsClosedOnTheRelay() = runBlocking {
+        val closed = AtomicInteger()
+        // Never says it's done, as a slow relay would, so only the closing can end it.
+        val relay = FakeRelay({ message, _ -> if (message.getString(0) == "CLOSE") closed.incrementAndGet() })
+        val asking = scope.launch { pool.query(setOf(relay.url), listOf(Filter(kinds = listOf(Kind.FOLLOWS))), 30_000) { _, _ -> } }
+        withTimeout(5_000) { while (relay.requests.get() == 0) delay(20) }
+        asking.cancel()
+        withTimeout(5_000) { while (closed.get() == 0) delay(20) }
         relay.close()
     }
 }

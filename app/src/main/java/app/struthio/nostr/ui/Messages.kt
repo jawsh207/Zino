@@ -277,6 +277,22 @@ fun ChatScreen(room: String) {
             }
         }
     }
+    // A recording that couldn't be sent.
+    var unsent by remember { mutableStateOf<Recording?>(null) }
+
+    /** Sends a recording as an encrypted file message, keeping it to try again if that fails. */
+    fun sendVoice(voice: Recording) {
+        sending = true
+        unsent = voice
+        scope.act(nav) {
+            try {
+                core.sendFile(members, voice.bytes, "audio/mp4", 0, 0)
+                unsent = null
+            } finally {
+                sending = false
+            }
+        }
+    }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), ::attach)
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), ::attach)
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
@@ -326,6 +342,7 @@ fun ChatScreen(room: String) {
         }
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
           Column(Modifier.navigationBarsPadding()) {
+            unsent?.takeIf { !sending }?.let { voice -> UnsentVoice({ sendVoice(voice) }) { unsent = null } }
             newSubject?.let { name ->
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -406,14 +423,7 @@ fun ChatScreen(room: String) {
     if (recording) {
         VoiceRecorderSheet(onDismiss = { recording = false }) { voice ->
             recording = false
-            sending = true
-            scope.act(nav) {
-                try {
-                    core.sendFile(members, voice.bytes, "audio/mp4", 0, 0)
-                } finally {
-                    sending = false
-                }
-            }
+            sendVoice(voice)
         }
     }
     if (renaming) {

@@ -219,7 +219,7 @@ fun ProfileScreen(pubkey: String) {
                                 Icon(Icons.Rounded.Verified, str(R.string.verified), Modifier.padding(start = 6.dp).size(18.dp), tint = MaterialTheme.colorScheme.primary)
                             }
                         }
-                        profile?.nip05?.let { Text(it.removePrefix("_@"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Text(addressLine(pubkey, profile), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (isMe) {
                     // Your own status is set right here: tap it, or the prompt when there's none.
@@ -420,7 +420,7 @@ fun rememberPeople(query: String): List<String> {
     }
 }
 
-/** A person as a row: picture, name and Nostr address, with room for a button at the end. */
+/** A person as a row: picture, name and checked Nostr address or npub, with room for a button at the end. */
 @Composable
 fun PersonRow(core: Core, pubkey: String, shape: Shape, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     LaunchedEffect(pubkey) { core.wantProfile(pubkey) }
@@ -435,7 +435,7 @@ fun PersonRow(core: Core, pubkey: String, shape: Shape, trailing: (@Composable (
                 }
             }
         },
-        supportingContent = core.profiles[pubkey]?.nip05?.let { { Text(it) } },
+        supportingContent = { Text(addressLine(pubkey, core.profiles[pubkey]), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingContent = { Avatar(pubkey, 40.dp) },
         trailingContent = trailing,
     )

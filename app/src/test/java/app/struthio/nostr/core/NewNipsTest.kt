@@ -453,4 +453,34 @@ class NewNipsTest {
         assertEquals(SharedPassage("", "https://site.example/"), parseShared("https://site.example/"))
         assertEquals(listOf(listOf("r", "https://site.example/post", "source"), listOf("comment", "Yes")), pageHighlightTags("https://site.example/post", " Yes "))
     }
+
+    @Test
+    fun markdownLinksCloseTheirOwnBrackets() {
+        val spans = Markdown.inline("[a] then [b](https://b.example/x_(y)) end")
+        assertEquals("[a] then ", spans[0].text)
+        assertEquals("b", spans[1].text)
+        assertEquals("https://b.example/x_(y)", spans[1].link)
+        assertEquals("pic", Markdown.inline("[![pic](https://a.example/p.png)](https://a.example)").single().text)
+    }
+
+    @Test
+    fun picturesInArticlesAreAskedForOverHttps() {
+        assertEquals("https://a.example/p.png", (Markdown.parse("![x](http://a.example/p.png)").single() as Markdown.Block.Image).url)
+    }
+
+    @Test(timeout = 20_000)
+    fun veryLongParagraphsAreReadInGoodTime() {
+        assertEquals(300_000, Markdown.inline("x".repeat(300_000)).single().text.length)
+        assertEquals(100_000, Markdown.inline("[".repeat(100_000)).single().text.length)
+        Markdown.parse("# a" + " ".repeat(200_000) + "b")
+    }
+
+    @Test
+    fun changingALinkedAccountKeepsTheRest() {
+        val tags = listOf(listOf("i", "github:Ann", "1"), listOf("i", "mastodon:m.example/@ann", "2"), listOf("x", "kept"))
+        val github = Identity("github", "ann", "3")
+        // Adding one that's there already replaces its proof.
+        assertEquals(tags.drop(1) + listOf(github.tag()), withIdentities(tags, listOf(github), emptyList()))
+        assertEquals(tags.drop(1), withIdentities(tags, emptyList(), listOf(Identity("github", "Ann", "1"))))
+    }
 }

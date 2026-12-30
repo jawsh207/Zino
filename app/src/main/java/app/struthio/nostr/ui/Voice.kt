@@ -2,13 +2,15 @@
  * Voice messages (NIP-A0): a small player for recordings in posts and chats, drawn with the
  * recording's waveform when it came with one, and the sheet for recording a new one. Recordings
  * are AAC in an .m4a file, as NIP-A0 asks, and stop at a minute. A recording waits in the app's
- * cache only until it's sent or thrown away.
+ * cache only until it's handed over; one that can't be sent is held in memory to try again.
  */
 package app.struthio.nostr.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.media.MediaRecorder
@@ -102,6 +104,25 @@ fun VoicePlayer(
             position = runCatching { player?.currentPosition }.getOrNull() ?: position
             delay(100)
         }
+    }
+    // Music and podcasts pause while a recording plays, and it pauses for a call or another player.
+    val audio = LocalContext.current.getSystemService(AudioManager::class.java)
+    DisposableEffect(playing) {
+        val focus = if (playing) {
+            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setOnAudioFocusChangeListener { change ->
+                    if (change < 0) {
+                        runCatching { player?.pause() }
+                        playing = false
+                    }
+                }
+                .build()
+                .also { audio?.requestAudioFocus(it) }
+        } else {
+            null
+        }
+        onDispose { focus?.let { audio?.abandonAudioFocusRequest(it) } }
     }
     // Like videos, a recording stops when its screen is left or the app goes to the background.
     val active = LocalScreenActive.current
@@ -234,6 +255,21 @@ private class BytesSource(private val data: ByteArray) : MediaDataSource() {
 
     /** Nothing to let go of: the bytes are just memory. */
     override fun close() = Unit
+}
+
+/** Shown when a recording couldn't be sent: it's still here, to send again or throw away. */
+@Composable
+fun UnsentVoice(onRetry: () -> Unit, onDiscard: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            str(R.string.voice_message_not_sent),
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+        )
+        TextButton(onDiscard) { Text(str(R.string.discard)) }
+        TextButton(onRetry) { Text(str(R.string.retry)) }
+    }
 }
 
 /** A finished recording: the .m4a file's bytes, how long it is, and its waveform (0 to 100). */

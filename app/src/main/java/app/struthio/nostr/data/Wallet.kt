@@ -123,8 +123,11 @@ class Wallet(private val core: Core) {
         stopListening()
         connection = Connection(uri, relays, methods).also(::listen)
         if (save) core.secure.put(Core.KEY_NWC, text.trim().toByteArray())
-        core.prefs.edit().putString(METHODS, methods.joinToString(" ")).apply()
+        core.prefs.edit().putString(METHODS, methods.joinToString(" ")).remove(BALANCE_KEY).remove(BALANCE_AT_KEY).apply()
         problem.value = null
+        // These were the wallet's before this one, if there was one.
+        balance.value = null
+        transactions.value = emptyList()
         connected.value = true
     }
 
@@ -289,12 +292,15 @@ class Wallet(private val core: Core) {
 
     /**
      * Pays a lightning invoice, then updates the balance. If the wallet doesn't say how it went, it's
-     * asked, and [PaymentUnknown] is thrown when even that doesn't settle it.
+     * asked, and [PaymentUnknown] is thrown when even that doesn't settle it. [msats] is the amount
+     * for an invoice that leaves it to the payer.
      */
-    suspend fun pay(invoice: String) {
+    suspend fun pay(invoice: String, msats: Long? = null) {
         val text = invoice.removePrefix("lightning:")
+        val params = JSONObject().put("invoice", text)
+        if (msats != null) params.put("amount", msats)
         try {
-            call(PAY, JSONObject().put("invoice", text), 60_000)
+            call(PAY, params, 60_000)
         } catch (e: PaymentUnknown) {
             when (wasPaid(text)) {
                 true -> Unit

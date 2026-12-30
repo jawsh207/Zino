@@ -96,6 +96,12 @@ private class QrCamera(
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
 
+    /** True from asking for the camera until Android answers. */
+    @Volatile private var opening = false
+
+    /** The scanner was closed. Only used on the camera's thread, like the fields above. */
+    private var stopped = false
+
     /** Looks for a QR code in the latest camera frame. */
     private fun decode() {
         val image = reader.acquireLatestImage() ?: return
@@ -134,23 +140,32 @@ private class QrCamera(
             val id = backCamera(manager) ?: return onError()
             texture.setDefaultBufferSize(WIDTH, HEIGHT)
             reader.setOnImageAvailableListener({ decode() }, handler)
+            opening = true
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 /** The camera opened: start the preview. */
                 override fun onOpened(camera: CameraDevice) {
+                    opening = false
                     device = camera
-                    begin(camera)
+                    // Closed before the camera was ready: nothing else would let go of it.
+                    if (stopped) release() else begin(camera)
                 }
 
                 /** Another app took the camera. */
-                override fun onDisconnected(camera: CameraDevice) = camera.close()
+                override fun onDisconnected(camera: CameraDevice) {
+                    opening = false
+                    camera.close()
+                    if (stopped) release()
+                }
 
                 /** The camera failed. */
                 override fun onError(camera: CameraDevice, error: Int) {
+                    opening = false
                     camera.close()
-                    onError()
+                    if (stopped) release() else onError()
                 }
             }, handler)
         } catch (_: Exception) {
+            opening = false
             onError()
         }
     }
@@ -186,11 +201,18 @@ private class QrCamera(
     fun stop() {
         finished.set(true)
         handler.post {
-            runCatching { session?.close() }
-            runCatching { device?.close() }
-            runCatching { reader.close() }
-            thread.quitSafely()
+            stopped = true
+            // While the camera is still opening, its thread has to stay to hear about it.
+            if (!opening) release()
         }
+    }
+
+    /** Lets go of the camera, then of the thread it runs on. */
+    private fun release() {
+        runCatching { session?.close() }
+        runCatching { device?.close() }
+        runCatching { reader.close() }
+        thread.quitSafely()
     }
 
     private companion object {

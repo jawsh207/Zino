@@ -26,6 +26,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,7 +100,10 @@ fun ArticleCard(event: Event, inQuote: Boolean = false) {
 @Composable
 fun ArticleBody(event: Event) {
     val info = remember(event.id) { article(event) }
-    val blocks = remember(event.id) { Markdown.parse(event.content) }
+    // Off the main thread, as a long article takes a while to read.
+    val blocks by produceState<List<Markdown.Block>?>(null, event.id) {
+        value = withContext(Dispatchers.Default) { Markdown.parse(event.content) }
+    }
     Column(Modifier.padding(top = 12.dp)) {
         info?.image?.let {
             NetImage(it, 420.dp, Modifier.fillMaxWidth().aspectRatio(2f).clip(RoundedCornerShape(20.dp)))
@@ -127,7 +132,7 @@ fun ArticleBody(event: Event) {
             )
         }
         // Selectable, so a passage can be copied and highlighted (NIP-84) from the post's menu.
-        SelectionContainer { Column { blocks.forEach { MarkdownBlock(it) } } }
+        blocks?.let { read -> SelectionContainer { Column { read.forEach { MarkdownBlock(it) } } } } ?: Loading(Modifier.fillMaxWidth().padding(48.dp))
     }
 }
 

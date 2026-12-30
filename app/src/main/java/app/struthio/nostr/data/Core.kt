@@ -34,6 +34,7 @@ import app.struthio.nostr.core.parseStatus
 import app.struthio.nostr.core.Identity
 import app.struthio.nostr.core.PaymentTarget
 import app.struthio.nostr.core.parsePaymentTargets
+import app.struthio.nostr.core.withIdentities
 import app.struthio.nostr.core.withPaymentTargets
 import app.struthio.nostr.core.Status
 import app.struthio.nostr.core.addressOf
@@ -212,6 +213,7 @@ class Core(
     private val ready = CompletableDeferred<Unit>()
     val bookmarks = MutableStateFlow<Set<String>>(emptySet())
     val deleted = mutableStateMapOf<String, Boolean>()
+    /** Invoices paid from here since the app started: true once paid, false while the payment is on its way. */
     val paidInvoices = mutableStateMapOf<String, Boolean>()
     private val trustedSet = MutableStateFlow<Set<String>>(emptySet())
     val me: String? get() = signer.value?.pubkey
@@ -522,8 +524,15 @@ class Core(
     /** True if a post belongs to a muted thread. */
     fun mutedThread(e: Event): Boolean = mutedThreadsOf(e).isNotEmpty()
 
-    /** True if a post is hidden: by a muted person, word, hashtag or thread. */
-    fun hides(e: Event): Boolean = e.pubkey in muted.value || mutedContent(e) || mutedThread(e)
+    /** True if a post is hidden: by a muted person, word, hashtag or thread, or as a boost of a muted person. */
+    fun hides(e: Event): Boolean = e.pubkey in muted.value || boostsMuted(e) || mutedContent(e) || mutedThread(e)
+
+    /**
+     * True for a boost naming a muted person as the one who wrote the post (NIP-18). The post inside
+     * is checked when it's drawn, as reading and verifying it here would slow every feed.
+     */
+    private fun boostsMuted(e: Event): Boolean =
+        (e.kind == Kind.REPOST || e.kind == Kind.GENERIC_REPOST) && e.tags.values("p").any { it in muted.value }
 
     /**
      * True if a reply isn't counted under the post [top], because its thread doesn't show it: by a
@@ -1530,9 +1539,11 @@ class Core(
     suspend fun postNote(text: String, media: List<Upload> = emptyList(), sensitive: Boolean = false): Event {
         val (body, imeta) = withMedia(text, media)
         val (content, tags) = prepareContent(body)
-        val warning = if (sensitive) listOf(listOf("content-warning")) else emptyList()
-        return publish(Draft(author(), nowSeconds(), Kind.NOTE, tags + imeta + warning, content))
+        return publish(Draft(author(), nowSeconds(), Kind.NOTE, tags + imeta + warningTags(sensitive), content))
     }
+
+    /** The tag that hides a post behind a warning (NIP-36), if it's marked sensitive. */
+    private fun warningTags(sensitive: Boolean): Tags = if (sensitive) listOf(listOf("content-warning")) else emptyList()
 
     /** Replies to a post: a note for notes, a comment (NIP-22) for anything else. */
     suspend fun reply(parent: Event, text: String, media: List<Upload> = emptyList()): Event {
@@ -1649,6 +1660,10 @@ class Core(
         listOfNotNull(newest["general"], newest["music"]).mapNotNull { parseStatus(it) }
     }
 
+    /** Your profile's fields as last published, asking relays too; empty when none was found. */
+    suspend fun ownProfile(): JSONObject =
+        newestOf(author(), Kind.METADATA)?.let { runCatching { JSONObject(it.content) }.getOrNull() } ?: JSONObject()
+
     /** NIP-39: the accounts elsewhere someone has linked to their key. */
     suspend fun identitiesOf(pubkey: String): List<Identity> =
         newestOf(pubkey, Kind.IDENTITIES)?.let(::parseIdentities).orEmpty()
@@ -1706,14 +1721,15 @@ class Core(
         publish(Draft(author(), nowSeconds(), Kind.STATUS, tags, text.trim()))
     }
 
-    /** Replaces your linked accounts (kind 10011), starting from the newest copy on your relays. */
-    suspend fun setIdentities(list: List<Identity>) {
+    /**
+     * Changes your linked accounts (kind 10011), starting from the newest copy on your relays. Only
+     * what was [added] or [removed] changes, so one that couldn't be loaded isn't lost.
+     */
+    suspend fun changeIdentities(added: List<Identity>, removed: List<Identity>) {
         val pubkey = author()
         if (!latestFromRelays(pubkey, Kind.IDENTITIES)) throw UserError(str(R.string.could_not_reach_your_relays_try))
-        // Any tags this version of Zino doesn't know are kept.
         val current = store.latest(pubkey, Kind.IDENTITIES)
-        val others = current?.tags.orEmpty().filter { it.firstOrNull() != "i" }
-        publish(Draft(pubkey, after(current), Kind.IDENTITIES, others + list.map { it.tag() }, ""))
+        publish(Draft(pubkey, after(current), Kind.IDENTITIES, withIdentities(current?.tags.orEmpty(), added, removed), current?.content.orEmpty()))
     }
 
     /**
@@ -3049,6 +3065,10 @@ class Core(
     /** Tells the home screen widgets to redraw, as when the wallet balance changes. */
     fun widgetsChanged() = Widgets.update(context)
 
+    /** A person's name as stored, without custom emoji, or null if they gave none. */
+    fun storedName(pubkey: String): String? =
+        storedProfile(pubkey)?.let { stripEmoji(it.name, it.emoji).trim() }?.takeIf { it.isNotEmpty() }
+
     /** A person's profile as stored, for places outside the screens like widgets. Any thread. */
     fun storedProfile(pubkey: String): Profile? = store.latest(pubkey, Kind.METADATA)?.let(::parseProfile)
 
@@ -3234,9 +3254,10 @@ class Core(
     }
 
     /** Posts a poll. */
-    suspend fun postPoll(question: String, options: List<String>, multiple: Boolean, endsAt: Long?): Event {
+    suspend fun postPoll(question: String, options: List<String>, multiple: Boolean, endsAt: Long?, sensitive: Boolean = false): Event {
         val (content, tags) = prepareContent(question)
-        return publish(Draft(author(), nowSeconds(), Kind.POLL, tags + pollTags(options, multiple, endsAt, writeRelays().take(4)), content))
+        val poll = pollTags(options, multiple, endsAt, writeRelays().take(4))
+        return publish(Draft(author(), nowSeconds(), Kind.POLL, tags + poll + warningTags(sensitive), content))
     }
 
     /** Marks one notification as read. */

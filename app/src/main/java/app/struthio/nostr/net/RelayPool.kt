@@ -237,8 +237,12 @@ class RelayPool(
             }
             if (finished) done.complete(Unit)
         }, onEvent = onEvent)
-        withTimeoutOrNull(timeoutMs) { done.await() }
-        close(sub)
+        // Closed however this ends: leaving a screen or typing on cancels it halfway.
+        try {
+            withTimeoutOrNull(timeoutMs) { done.await() }
+        } finally {
+            close(sub)
+        }
         return synchronized(remaining) { answered.toSet() }
     }
 
@@ -339,8 +343,11 @@ class RelayPool(
                 if (finished) done.complete(Unit)
             }
         }
-        withTimeoutOrNull(timeoutMs) { done.await() }
-        urls.forEach { relays[it]?.endCount(id) }
+        try {
+            withTimeoutOrNull(timeoutMs) { done.await() }
+        } finally {
+            urls.forEach { relays[it]?.endCount(id) }
+        }
         return synchronized(remaining) { best }
     }
 
