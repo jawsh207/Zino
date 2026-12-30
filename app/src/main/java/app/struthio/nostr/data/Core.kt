@@ -362,6 +362,10 @@ class Core(
             restoreAccount()
             waiting.value = store.outgoingCount()
             ready.complete(Unit)
+            if (!prefs.getBoolean(BIG_DROPPED, false)) {
+                store.dropTooBig()
+                prefs.edit().putBoolean(BIG_DROPPED, true).apply()
+            }
             store.prune(me, CACHE_EVENTS, saved = bookmarks.value)
             // Without an account there's no telling whose lists are whose.
             me?.let { mine ->
@@ -466,31 +470,50 @@ class Core(
         follows.value = set
     }
 
-    /** Takes up a new mute list, including its private entries: people, words, hashtags and threads. */
+    /**
+     * Takes up a new mute list, including its private entries: people, words, hashtags and threads.
+     * A signer app or remote signer can't always be reached, as in the background, so what it last
+     * opened is remembered: privately muted people stay hidden, and the list is opened again later.
+     */
     internal suspend fun applyMutes(e: Event) {
-        val set = HashSet(e.tags.values("p"))
-        val words = HashSet(e.tags.values("word").map { it.trim().lowercase() })
-        val tags = HashSet(e.tags.values("t").map { it.trim().removePrefix("#").lowercase() })
-        val threads = HashSet(e.tags.values("e"))
-        val me = signer.value
-        if (me != null && e.content.isNotBlank() && !e.content.contains("?iv=")) {
-            runCatching {
-                val list = org.json.JSONArray(me.nip44Decrypt(e.content, me.pubkey))
-                for (i in 0 until list.length()) {
-                    val tag = list.optJSONArray(i) ?: continue
-                    when (tag.optString(0)) {
-                        "p" -> set += tag.optString(1)
-                        "word" -> words += tag.optString(1).trim().lowercase()
-                        "t" -> tags += tag.optString(1).trim().removePrefix("#").lowercase()
-                        "e" -> threads += tag.optString(1)
-                    }
-                }
-            }
+        val active = signer.value
+        if (active == null || e.content.isBlank() || "?iv=" in e.content) {
+            showMutes(e.tags)
+            return
         }
-        muted.value = set
-        mutedWords.value = words.filter(String::isNotEmpty).toSet()
-        mutedTags.value = tags.filter(String::isNotEmpty).toSet()
-        mutedThreads.value = threads.filter(Hex::isKey).toSet()
+        val remembered = prefs.getString(PRIVATE_MUTES, null)?.let { runCatching { parseTags(org.json.JSONArray(it)) }.getOrNull() }
+        // Shown meanwhile, as a remote signer can take a while.
+        if (remembered != null) showMutes(e.tags + remembered)
+        val opened = runCatching { parseTags(org.json.JSONArray(active.nip44Decrypt(e.content, active.pubkey))) }.getOrNull()
+        // Another list came in while the signer was busy with this one.
+        if ((store.latest(e.pubkey, Kind.MUTES)?.createdAt ?: 0L) > e.createdAt) return
+        if (opened == null) {
+            if (active !is ReadOnlySigner) listsUnread = true
+        } else if (active !is LocalSigner) {
+            prefs.edit().putString(PRIVATE_MUTES, tagsToJson(opened)).apply()
+        }
+        showMutes(e.tags + (opened ?: remembered).orEmpty())
+    }
+
+    /** Hides what these entries of a mute list name. */
+    private fun showMutes(entries: Tags) {
+        /** The values of the entries called [name]. */
+        fun of(name: String) = entries.filter { it.size >= 2 && it[0] == name }.map { it[1].trim() }.filter(String::isNotEmpty)
+        muted.value = of("p").toSet()
+        mutedWords.value = of("word").map { it.lowercase() }.toSet()
+        mutedTags.value = of("t").map { it.removePrefix("#").lowercase() }.filter(String::isNotEmpty).toSet()
+        mutedThreads.value = of("e").filter(Hex::isKey).toSet()
+    }
+
+    /** True while the private part of one of your lists couldn't be opened, as with a signer that was away. */
+    @Volatile private var listsUnread = false
+
+    /** Opens the private parts of your lists that couldn't be opened before, now that the signer may answer. */
+    internal suspend fun reopenLists() {
+        val pubkey = me ?: return
+        if (!listsUnread) return
+        listsUnread = false
+        applyCachedMutes(pubkey)
     }
 
     /**
@@ -1111,7 +1134,7 @@ class Core(
         store.clearAll()
         // Other accounts on the phone still want their checks and their notifications.
         rescheduleChecks(leaving = true)
-        if (accounts?.list?.value?.none { it.id != accountId && it.pubkey != null } != false) Notifier.clear(context)
+        Notifier.clear(context, accountId)
         signer.value = null
         sessionLoaded.value = false
         ownListsAt = 0L
@@ -1197,6 +1220,7 @@ class Core(
      */
     fun resumed(stillConnected: Boolean = false) {
         if (!stillConnected) resumedAt = System.currentTimeMillis()
+        if (listsUnread) scope.launch { reopenLists() }
         catchUp()
     }
 
@@ -1230,6 +1254,8 @@ class Core(
             startDmSubscription()
             // Nobody answered, perhaps as Zino was still in the background: once more if it's open now.
             if (ownListsAt == 0L) catchUp()
+            // Zino may have come to the front just after its signer was asked in vain.
+            if (pool.inForeground) reopenLists()
         }
     }
 
@@ -1747,9 +1773,15 @@ class Core(
     /** Replaceable lists are edited from the newest copy on the network, never from a stale one. */
     private suspend fun latestFromRelays(pubkey: String, kind: Int): Boolean {
         val own = writeRelays()
+        // The newest copy lives on the account's write relays, so one of those has to have answered.
+        return newestFromRelays(pubkey, kind).any { it in own }
+    }
+
+    /** Stores the newest copy of a replaceable event the relays have, and returns the ones that answered. */
+    private suspend fun newestFromRelays(pubkey: String, kind: Int): Set<String> {
         val newest = java.util.concurrent.atomic.AtomicReference<Pair<Event, String>?>()
         val answered = pool.query(
-            own + readRelays() + lookupRelays() + DEFAULT_RELAYS,
+            writeRelays() + readRelays() + lookupRelays() + DEFAULT_RELAYS,
             listOf(Filter(authors = listOf(pubkey), kinds = listOf(kind), limit = 1)),
         ) { e, relay ->
             if (e.pubkey == pubkey && e.kind == kind) {
@@ -1758,8 +1790,17 @@ class Core(
         }
         // Stored here and now, as the change about to be made starts from what's in the database.
         newest.get()?.let { (e, relay) -> storeNow(e, relay) }
-        // The newest copy lives on the account's write relays, so one of those has to have answered.
-        return answered.any { it in own }
+        return answered
+    }
+
+    /**
+     * Before a list from the screen replaces one of yours whole: gets the newest copy, and stops if
+     * [current] then isn't the list that was [shown], as when yours hadn't loaded and Zino's defaults
+     * were on screen. Any relay's answer will do, as your own may be the ones you're replacing.
+     */
+    private suspend fun <T> checkShown(kind: Int, shown: T, current: () -> T) {
+        if (newestFromRelays(author(), kind).isEmpty()) throw UserError(str(R.string.could_not_reach_your_relays_try))
+        if (current() != shown) throw UserError(str(R.string.this_list_has_changed))
     }
 
     /**
@@ -1863,7 +1904,7 @@ class Core(
     }
 
     /** A NIP-65 relay list event: each relay marked read, write or both. */
-    private fun relayListDraft(pubkey: String, list: RelayList): Draft {
+    private fun relayListDraft(pubkey: String, list: RelayList, at: Long = nowSeconds()): Draft {
         val tags = (list.read + list.write).distinct().map { url ->
             when {
                 url in list.read && url in list.write -> listOf("r", url)
@@ -1871,17 +1912,18 @@ class Core(
                 else -> listOf("r", url, "write")
             }
         }
-        return Draft(pubkey, nowSeconds(), Kind.RELAYS, tags, "")
+        return Draft(pubkey, at, Kind.RELAYS, tags, "")
     }
 
     /** A NIP-17 messaging relay list event. */
-    private fun dmRelayDraft(pubkey: String, relays: List<String>) =
-        Draft(pubkey, nowSeconds(), Kind.DM_RELAYS, relays.map { listOf("relay", it) }, "")
+    private fun dmRelayDraft(pubkey: String, relays: List<String>, at: Long = nowSeconds()) =
+        Draft(pubkey, at, Kind.DM_RELAYS, relays.map { listOf("relay", it) }, "")
 
     /** Saves your relay list, sending it to lookup relays too so others can find it. */
     suspend fun saveRelays(list: RelayList) {
         val pubkey = author()
-        publish(relayListDraft(pubkey, list), extraRelays = (lookupRelays() + DEFAULT_RELAYS + myRelays.value.write).toSet())
+        checkShown(Kind.RELAYS, myRelays.value) { myRelays.value }
+        publish(relayListDraft(pubkey, list, after(store.latest(pubkey, Kind.RELAYS))), extraRelays = (lookupRelays() + DEFAULT_RELAYS + myRelays.value.write).toSet())
         myRelays.value = list.orDefaults()
         startSession()
     }
@@ -1889,7 +1931,8 @@ class Core(
     /** Saves your messaging relays and starts listening on them. */
     suspend fun saveDmRelays(relays: List<String>) {
         val pubkey = author()
-        publish(dmRelayDraft(pubkey, relays), extraRelays = lookupRelays().toSet() + relays)
+        checkShown(Kind.DM_RELAYS, dmRelays.value) { dmRelays.value }
+        publish(dmRelayDraft(pubkey, relays, after(store.latest(pubkey, Kind.DM_RELAYS))), extraRelays = lookupRelays().toSet() + relays)
         dmRelays.value = relays
         startSession()
     }
@@ -2022,7 +2065,8 @@ class Core(
             // make Zino ask only for messages from after it, and so miss every new one.
             val now = nowSeconds()
             val sentAt = minOf(rumor.createdAt, now)
-            if (rumor.pubkey !in muted.value && (rumor.kind == Kind.DM || rumor.kind == Kind.FILE_DM)) {
+            // Kept even from someone muted, just not shown, as each message is only opened once.
+            if (rumor.kind == Kind.DM || rumor.kind == Kind.FILE_DM) {
                 val file = parseFileMessage(rumor)
                 val text = when {
                     rumor.kind == Kind.DM -> rumor.content
@@ -2034,7 +2078,7 @@ class Core(
                 store.addDm(Dm(rumor.id, roomKey(roomOf(rumor)), rumor.pubkey, sentAt, text, file, replyTo))
                 subjectOf(rumor.tags)?.let { store.setRoomSubject(roomKey(roomOf(rumor)), it, sentAt) }
                 changes.tryEmit(Unit)
-            } else if (rumor.pubkey !in muted.value && rumor.kind == Kind.REACTION) {
+            } else if (rumor.kind == Kind.REACTION) {
                 // NIP-17 carries NIP-25 reactions too: the last `e` tag is the message reacted to.
                 rumor.tags.lastOrNull { it.size >= 2 && it[0] == "e" && Hex.isKey(it[1]) }?.get(1)?.let { target ->
                     // Dislikes ("-") aren't shown, in chats as in notes.
@@ -2225,8 +2269,11 @@ class Core(
         FileCipher.decrypt(data, Hex.decode(file.key), Hex.decode(file.nonce))
     }
 
-    /** Turns on private messages with Zino's default messaging relays. */
-    suspend fun setUpMessages() = saveDmRelays(DEFAULT_DM_RELAYS)
+    /** Turns on private messages with Zino's default messaging relays, unless you turn out to have your own. */
+    suspend fun setUpMessages() {
+        if (newestFromRelays(author(), Kind.DM_RELAYS).isEmpty()) throw UserError(str(R.string.could_not_reach_your_relays_try))
+        if (dmRelays.value.isEmpty()) saveDmRelays(DEFAULT_DM_RELAYS) else startSession()
+    }
 
     // Lookups
 
@@ -2631,6 +2678,7 @@ class Core(
             // Only NIP-44 is read; the old NIP-04 form ("?iv=") is left alone.
             val private = if (active != null && e.content.isNotBlank() && "?iv=" !in e.content) {
                 openedLists[e.id] ?: runCatching { parseTags(org.json.JSONArray(active.nip44Decrypt(e.content, pubkey, background = true))) }
+                    .onFailure { if (active !is ReadOnlySigner) listsUnread = true }
                     .getOrNull()?.also { openedLists[e.id] = it }.orEmpty()
             } else {
                 emptyList()
@@ -2674,7 +2722,8 @@ class Core(
     private suspend fun editSet(kind: Int, d: String, change: (Tags) -> Tags) {
         listsLock.withLock {
             val mine = author()
-            val current = fetchAddress(kind, mine, d) ?: throw UserError(str(R.string.could_not_reach_your_relays_try))
+            // Without an answer the copy here may be old, and sending it later would undo newer changes.
+            val current = newestSet(kind, mine, d) ?: throw UserError(str(R.string.could_not_reach_your_relays_try))
             val tags = change(current.tags)
             if (tags != current.tags) {
                 refuseOldFormat(current, R.string.this_list_uses_an_old_format)
@@ -2683,6 +2732,16 @@ class Core(
             }
         }
         refreshLists()
+    }
+
+    /** One of your sets in its newest version, or null if none of the relays you post to answered. */
+    private suspend fun newestSet(kind: Int, mine: String, d: String): Event? {
+        val own = writeRelays()
+        val answered = pool.query(
+            own + readRelays() + DEFAULT_RELAYS,
+            listOf(Filter(authors = listOf(mine), kinds = listOf(kind), tags = mapOf("d" to listOf(d)), limit = 1)),
+        ) { e, relay -> storeNow(e, relay) }
+        return if (answered.any { it in own }) store.address(kind, mine, d) else null
     }
 
     /** Adds a person or hashtag to one of your lists, or takes one out. */
@@ -2794,6 +2853,15 @@ class Core(
     fun followsHashtag(tag: String): Boolean =
         lists.value.any { it.kind == Kind.INTERESTS && tag.lowercase() in it.hashtags }
 
+    /** Text written but not sent, by [where]: a chat or the thread it answers. Kept only on this phone. */
+    fun unsentText(where: String): String = prefs.getString(UNSENT + where, "").orEmpty()
+
+    /** Keeps text not sent yet, or forgets it once it's blank. */
+    fun keepUnsent(where: String, text: String) {
+        if (text == unsentText(where)) return
+        prefs.edit().apply { if (text.isBlank()) remove(UNSENT + where) else putString(UNSENT + where, text) }.apply()
+    }
+
     // Drafts on every device (NIP-37)
 
     /** The unfinished new note, as last typed on this phone or taken from another device. */
@@ -2870,7 +2938,11 @@ class Core(
     /** Takes up your private relays (NIP-37), whose list is encrypted to yourself. */
     private suspend fun applyPrivateRelays(e: Event) {
         val active = signer.value ?: return
-        val json = runCatching { active.nip44Decrypt(e.content, active.pubkey, background = true) }.getOrNull() ?: return
+        val json = runCatching { active.nip44Decrypt(e.content, active.pubkey, background = true) }.getOrNull()
+        if (json == null) {
+            if (active !is ReadOnlySigner) listsUnread = true
+            return
+        }
         val list = runCatching { parseTags(org.json.JSONArray(json)) }.getOrNull() ?: return
         privateRelays = list.filter { it.size >= 2 && it[0] == "relay" }.mapNotNull { normalizeRelay(it[1]) }
     }
@@ -2988,9 +3060,7 @@ class Core(
         val pubkey = active.pubkey
         val now = nowSeconds()
         // The shared job may run more often than this account asked for, or for an account with checks off.
-        val minutes = notifyMinutes()
-        if (minutes <= 0) return
-        if (now - prefs.getLong("checked_at", 0L) < minutes * 60L * 3 / 4) return
+        if (!checkDue(prefs)) return
         val since = prefs.getLong("notify_since", now - FIRST_CHECK_WINDOW_S)
         if (pool.isVisible) {
             // On screen, activity shows up by itself. The first background check looks back a few
@@ -3021,7 +3091,8 @@ class Core(
             // A message read again after an update (to recover chat names, say) isn't new: only ones
             // written since the last check count. One that can't be opened here still counts.
             val messages = fresh.count { wrap ->
-                receiveWrap(wrap) != pubkey && (openedAt.remove(wrap.id)?.let { it > since } ?: true)
+                val sender = receiveWrap(wrap)
+                sender != pubkey && sender !in muted.value && (openedAt.remove(wrap.id)?.let { it > since } ?: true)
             }
             if (fresh.isNotEmpty()) {
                 prefs.edit().putStringSet("notified_wraps", (seen + fresh.map { it.id }).toList().takeLast(300).toSet()).apply()
@@ -3174,9 +3245,10 @@ class Core(
         return own?.takeIf { it.isNotEmpty() } ?: DEFAULT_MEDIA_SERVERS
     }
 
-    /** Saves your media servers. */
-    suspend fun saveMediaServers(servers: List<String>) {
-        publish(Draft(author(), nowSeconds(), Kind.MEDIA_SERVERS, servers.map { listOf("server", it) }, ""), extraRelays = lookupRelays().toSet())
+    /** Saves your media servers, unless they aren't the ones that were [shown] any more. */
+    suspend fun saveMediaServers(servers: List<String>, shown: List<String>) {
+        checkShown(Kind.MEDIA_SERVERS, shown, ::mediaServers)
+        publish(Draft(author(), after(store.latest(author(), Kind.MEDIA_SERVERS)), Kind.MEDIA_SERVERS, servers.map { listOf("server", it) }, ""), extraRelays = lookupRelays().toSet())
     }
 
     /**
@@ -3193,12 +3265,13 @@ class Core(
     }
 
     /** A search relay list event (kind 10007). */
-    private fun searchRelayDraft(pubkey: String, relays: List<String>) =
-        Draft(pubkey, nowSeconds(), Kind.SEARCH_RELAYS, relays.map { listOf("relay", it) }, "")
+    private fun searchRelayDraft(pubkey: String, relays: List<String>, at: Long = nowSeconds()) =
+        Draft(pubkey, at, Kind.SEARCH_RELAYS, relays.map { listOf("relay", it) }, "")
 
     /** Saves your search relays. */
     suspend fun saveSearchRelays(relays: List<String>) {
-        publish(searchRelayDraft(author(), relays))
+        checkShown(Kind.SEARCH_RELAYS, searchRelays(), ::searchRelays)
+        publish(searchRelayDraft(author(), relays, after(store.latest(author(), Kind.SEARCH_RELAYS))))
     }
 
     /** NIP-11, kept for a day. An old copy is better than nothing while a relay is away. */
@@ -3227,7 +3300,10 @@ class Core(
         visibleAlerts(me, 150, unreadSince = prefs.getLong("alerts_read", 0L)).map { it.event.id }.toSet()
 
     /** How many unread messages each chat has. */
-    fun unreadRooms(me: String): Map<String, Int> = store.unreadRooms(me, prefs.getLong("dms_read", 0L))
+    fun unreadRooms(me: String): Map<String, Int> = store.unreadRooms(me, prefs.getLong("dms_read", 0L), muted.value)
+
+    /** Your conversations, newest first, without the ones with only muted people. */
+    fun rooms(me: String): List<Room> = store.rooms(me, muted.value)
 
     /** Fetches votes on a poll from its relays. */
     suspend fun loadVotes(event: Event, poll: Poll) {
@@ -3346,6 +3422,12 @@ class Core(
             return Regex("""(?<![\p{L}\p{N}])(?:$alternatives)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
         }
 
+        /** True if the account with these settings has background checks on and it's time for one. */
+        fun checkDue(prefs: android.content.SharedPreferences): Boolean {
+            val minutes = prefs.getInt("notify_minutes", Notifier.DEFAULT_MINUTES)
+            return minutes > 0 && nowSeconds() - prefs.getLong("checked_at", 0L) >= minutes * 60L * 3 / 4
+        }
+
         private const val COMPACT_EVERY_S = 7 * 86400L
 
         /** How long unsent events are kept trying before giving up. */
@@ -3395,6 +3477,12 @@ class Core(
 
         /** Where Zapstore keeps app listings. */
         private const val ZAPSTORE_RELAY = "wss://relay.zapstore.dev"
+        /** Saved setting: true once events too big to read back were taken out of the database. */
+        private const val BIG_DROPPED = "big_dropped"
+        /** Saved setting: the private part of the mute list, as last opened by a signer that can be away. */
+        private const val PRIVATE_MUTES = "private_mutes"
+        /** Saved settings that start with this hold text not sent yet, by where it was being written. */
+        private const val UNSENT = "unsent_"
         /** Saved setting: the ids of bookmarked posts, private ones included. */
         private const val BOOKMARK_IDS = "bookmark_ids"
         /** Saved setting: the messaging relays whose whole history has been read. */

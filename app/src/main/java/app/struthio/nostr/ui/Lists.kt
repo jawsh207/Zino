@@ -51,7 +51,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -306,7 +305,6 @@ fun ListFeedScreen(opened: UserList) {
 fun ListMembersScreen(opened: UserList) {
     val core = LocalCore.current
     val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
     val list = latestOf(opened)
     val mine = list.pubkey == core.me
     var input by remember { mutableStateOf("") }
@@ -318,7 +316,7 @@ fun ListMembersScreen(opened: UserList) {
     fun change(value: String, add: Boolean) {
         if (busy) return
         busy = true
-        scope.act(nav) {
+        core.scope.act(nav) {
             try {
                 core.setEntry(list, value, add)
             } finally {
@@ -424,7 +422,7 @@ fun ListMembersScreen(opened: UserList) {
     }
     if (renaming) {
         TextDialog(str(R.string.rename_list), str(R.string.list_name), str(R.string.save), list.title, { renaming = false }) { title ->
-            scope.act(nav) { core.renameList(list, title) }
+            core.scope.act(nav) { core.renameList(list, title) }
         }
     }
     if (deleting) {
@@ -480,7 +478,6 @@ fun FoundLists(lists: List<UserList>?, modifier: Modifier = Modifier, onOpen: (U
 fun AddToListSheet(pubkey: String, onDismiss: () -> Unit) {
     val core = LocalCore.current
     val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
     // Bumped after each change, to read the sets again.
     var version by remember { mutableIntStateOf(0) }
     val sets by produceState(emptyList<UserList>(), version) { value = withContext(Dispatchers.IO) { core.followSets() } }
@@ -489,7 +486,7 @@ fun AddToListSheet(pubkey: String, onDismiss: () -> Unit) {
     /** Runs a change to a set, then shows the sets as they now are. */
     fun change(block: suspend () -> Unit) {
         busy = true
-        scope.act(nav) {
+        core.scope.act(nav) {
             try {
                 block()
             } finally {

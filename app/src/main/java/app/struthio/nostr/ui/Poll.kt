@@ -36,7 +36,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +55,6 @@ private const val MAX_OPTIONS = 8
 fun PollCard(event: Event, poll: Poll) {
     val core = LocalCore.current
     val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
     val me = core.me
     LaunchedEffect(event.id) { core.loadVotes(event, poll) }
     val votes by liveQuery(emptyList<Event>(), event.id) { core.store.votes(event.id) }
@@ -68,7 +66,7 @@ fun PollCard(event: Event, poll: Poll) {
     /** Sends your vote. */
     fun send(choices: List<String>) {
         busy = true
-        scope.act(nav) {
+        core.scope.act(nav) {
             try {
                 core.vote(event, poll, choices)
                 picked.clear()

@@ -50,7 +50,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -189,12 +188,12 @@ private fun SuggestedRelays(have: Set<String>, onAdd: (String) -> Unit) {
 @Composable
 private fun SaveButton(enabled: Boolean, saved: String, save: suspend () -> Unit) {
     val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
+    val core = LocalCore.current
     var busy by remember { mutableStateOf(false) }
     Button(
         onClick = {
             busy = true
-            scope.act(nav) {
+            core.scope.act(nav) {
                 try {
                     save()
                     nav.say(saved)
@@ -210,7 +209,8 @@ private fun SaveButton(enabled: Boolean, saved: String, save: suspend () -> Unit
 /** A list of relays of one kind that can be edited and saved. */
 @Composable
 private fun RelayGroup(title: String, hint: String, initial: List<String>, saved: String, save: suspend (List<String>) -> Unit) {
-    val relays = remember { mutableStateListOf<String>().apply { addAll(initial) } }
+    // Starts over when the list itself changes, as when it loads after the screen opened.
+    val relays = remember(initial) { mutableStateListOf<String>().apply { addAll(initial) } }
     Section(title) {
         Text(hint, style = MaterialTheme.typography.bodyMedium)
         relays.toList().forEach { url -> RelayRow(url) { relays.remove(url) } }
@@ -225,12 +225,12 @@ fun RelaysScreen() {
     val core = LocalCore.current
     val list by core.myRelays.collectAsState()
     val dm by core.dmRelays.collectAsState()
-    val general = remember {
+    val general = remember(list) {
         mutableStateListOf<EditRelay>().apply {
             (list.read + list.write).distinct().forEach { add(EditRelay(it, it in list.read, it in list.write)) }
         }
     }
-    val search by produceState<List<String>?>(null) { value = withContext(Dispatchers.IO) { core.searchRelays().toList() } }
+    val search by liveQuery<List<String>?>(null) { core.searchRelays().toList() }
     Column(Modifier.fillMaxSize().imePadding()) {
         BackBar(str(R.string.relays))
         Column(

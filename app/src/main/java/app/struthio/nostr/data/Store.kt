@@ -263,7 +263,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
      * stored, and indexes its tags. True if it was new.
      */
     private fun insertOne(db: SQLiteDatabase, e: Event, relay: String): Boolean {
-        if (Kind.isEphemeral(e.kind) || e.kind == Kind.GIFT_WRAP) return false
+        if (Kind.isEphemeral(e.kind) || e.kind == Kind.GIFT_WRAP || tooBig(e)) return false
         // A deletion can arrive before what it deletes; the event must not come back afterwards.
         if (e.kind != Kind.DELETION && isDeleted(db, e)) return false
         if (Kind.isReplaceable(e.kind) || Kind.isAddressable(e.kind)) {
@@ -335,6 +335,32 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
             "SELECT 1 FROM refs r JOIN events d ON d.id=r.id WHERE r.name='dela' AND r.value=? AND d.pubkey=? AND d.kind=5 AND d.created_at >= ? LIMIT 1",
             arrayOf(addressOf(e), e.pubkey, e.createdAt.toString()),
         ).use { it.moveToFirst() }
+    }
+
+    /**
+     * True for an event Android couldn't read back: a row has to fit in the 2 MB window it reads
+     * through, and one that doesn't closes the app each time it's looked at.
+     */
+    private fun tooBig(e: Event): Boolean {
+        val length = e.content.length + e.tags.sumOf { tag -> tag.sumOf { it.length + 4 } }
+        // A character takes three bytes at most, so nearly every event is done here.
+        if (length * 3L <= MAX_ROW) return false
+        return e.content.toByteArray().size + tagsToJson(e.tags).toByteArray().size > MAX_ROW
+    }
+
+    /** Removes events stored before ones too big to read back were refused. */
+    fun dropTooBig() {
+        val big = "length(CAST(content AS BLOB)) + length(CAST(tags AS BLOB)) > $MAX_ROW"
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL("DELETE FROM notes_fts WHERE docid IN (SELECT rowid FROM events WHERE kind=1 AND $big)")
+            db.execSQL("DELETE FROM refs WHERE id IN (SELECT id FROM events WHERE $big)")
+            db.execSQL("DELETE FROM events WHERE $big")
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     /** Stores a checked zap receipt. */
@@ -840,11 +866,11 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         writableDatabase.insertWithOnConflict("dm_reactions", null, values, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
-    /** Reactions in a chat, by the message they're on. */
-    fun dmReactions(room: String): Map<String, List<DmReaction>> {
+    /** Reactions in a chat, by the message they're on, without those from [muted] people. */
+    fun dmReactions(room: String, muted: Set<String> = emptySet()): Map<String, List<DmReaction>> {
         val out = HashMap<String, MutableList<DmReaction>>()
         readableDatabase.rawQuery(
-            "SELECT id, target, sender, content, created_at FROM dm_reactions WHERE room=? ORDER BY created_at",
+            "SELECT id, target, sender, content, created_at FROM dm_reactions WHERE room=?${without("sender", muted)} ORDER BY created_at",
             arrayOf(room),
         ).use {
             while (it.moveToNext()) {
@@ -860,20 +886,29 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         writableDatabase.execSQL("DELETE FROM wraps")
     }
 
-    /** Your conversations, newest first. */
-    fun rooms(me: String): List<Room> {
+    /**
+     * A condition leaving out these people. They're written into the query, as there can be more than
+     * it takes arguments; only real keys get in.
+     */
+    private fun without(column: String, people: Set<String>): String =
+        people.filter(Hex::isKey).let { if (it.isEmpty()) "" else it.joinToString("','", " AND $column NOT IN ('", "')") }
+
+    /** Your conversations, newest first, as they'd be without anything from [muted] people. */
+    fun rooms(me: String, muted: Set<String> = emptySet()): List<Room> {
         val out = ArrayList<Room>()
         readableDatabase.rawQuery(
             """SELECT d.id, d.room, d.sender, d.created_at, d.content, d.file, d.reply_to, s.subject FROM dms d
-               JOIN (SELECT room, MAX(created_at) AS t FROM dms GROUP BY room) m
+               JOIN (SELECT room, MAX(created_at) AS t FROM dms WHERE 1${without("sender", muted)} GROUP BY room) m
                ON m.room=d.room AND m.t=d.created_at LEFT JOIN room_subjects s ON s.room=d.room
-               GROUP BY d.room ORDER BY d.created_at DESC""",
+               WHERE 1${without("d.sender", muted)} GROUP BY d.room ORDER BY d.created_at DESC""",
             null,
         ).use {
             while (it.moveToNext()) {
                 val dm = it.dm()
                 if (!isRoom(dm.room)) continue
-                out += Room(dm.room, dm.room.split(',').filter { p -> p != me }, dm, it.getString(7))
+                val others = dm.room.split(',').filter { p -> p != me }
+                if (others.isNotEmpty() && muted.containsAll(others)) continue
+                out += Room(dm.room, others, dm, it.getString(7))
             }
         }
         return out
@@ -897,11 +932,11 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
             if (it.moveToFirst()) it.getString(0) else null
         }
 
-    /** The latest messages in a conversation, oldest first. */
-    fun messages(room: String, limit: Int): List<Dm> {
+    /** The latest messages in a conversation, newest first, without those from [muted] people. */
+    fun messages(room: String, limit: Int, muted: Set<String> = emptySet()): List<Dm> {
         val out = ArrayList<Dm>()
         readableDatabase.rawQuery(
-            "SELECT id, room, sender, created_at, content, file, reply_to FROM dms WHERE room=? ORDER BY created_at DESC LIMIT ?",
+            "SELECT id, room, sender, created_at, content, file, reply_to FROM dms WHERE room=?${without("sender", muted)} ORDER BY created_at DESC LIMIT ?",
             arrayOf(room, limit.toString()),
         ).use {
             while (it.moveToNext()) out += it.dm()
@@ -909,12 +944,12 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         return out
     }
 
-    /** Unread messages for each conversation, counting from when it was last opened. */
-    fun unreadRooms(me: String, since: Long): Map<String, Int> {
+    /** Unread messages for each conversation, counting from when it was last opened, without those from [muted] people. */
+    fun unreadRooms(me: String, since: Long, muted: Set<String> = emptySet()): Map<String, Int> {
         val out = HashMap<String, Int>()
         readableDatabase.rawQuery(
             """SELECT d.room, COUNT(*) FROM dms d LEFT JOIN reads r ON r.key='room:' || d.room
-               WHERE d.sender != ? AND d.created_at > ? AND d.created_at > COALESCE(r.at, 0) GROUP BY d.room""",
+               WHERE d.sender != ? AND d.created_at > ? AND d.created_at > COALESCE(r.at, 0)${without("d.sender", muted)} GROUP BY d.room""",
             arrayOf(me, since.toString()),
         ).use { while (it.moveToNext()) if (isRoom(it.getString(0))) out[it.getString(0)] = it.getInt(1) }
         return out
@@ -1064,6 +1099,9 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
     }
 
     private companion object {
+        /** The most bytes of text an event may have, leaving room for the rest of its row. */
+        const val MAX_ROW = 1_900_000
+
         /** How long a lightning address's zap key is trusted before it's asked for again. */
         const val PROVIDER_KEEP_S = 7 * 86400L
         const val COLUMNS = "id, pubkey, created_at, kind, tags, content, sig"

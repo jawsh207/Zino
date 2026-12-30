@@ -465,4 +465,13 @@ class StoreTest {
         assertEquals(12, alerts.size)
         assertTrue(alerts.all { it.quotesMe })
     }
+
+    @Test
+    fun anEventTooBigToReadBackIsNotStored() {
+        val big = alice.signNow(Draft(alice.pubkey, 100, Kind.NOTE, emptyList(), "x".repeat(2_000_000)))
+        val fine = alice.signNow(Draft(alice.pubkey, 101, Kind.NOTE, emptyList(), "é".repeat(700_000)))
+        assertEquals(listOf(fine), store.insert(listOf(big to "wss://r", fine to "wss://r")))
+        store.dropTooBig()
+        assertEquals(700_000, store.event(fine.id)?.content?.length)
+    }
 }

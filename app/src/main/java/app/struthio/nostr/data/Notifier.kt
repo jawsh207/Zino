@@ -113,12 +113,14 @@ object Notifier {
         if (messages > 0) {
             val text = plural(R.plurals.new_private_messages, messages, messages)
             manager.notify(
+                account,
                 messagesId,
                 styled(MESSAGES).setContentTitle(text).setContentIntent(open(context, messagesId, null, account)).build(),
             )
         }
         if (alerts.size > MAX_SHOWN) {
             manager.notify(
+                account,
                 summaryId,
                 styled(ACTIVITY)
                     .setContentTitle(str(R.string.x_new_notifications, alerts.size))
@@ -133,6 +135,7 @@ object Notifier {
             runCatching {
                 val id = alert.event.id.hashCode() and 0x7fffffff or 0x1000
                 manager.notify(
+                    account,
                     id,
                     styled(ACTIVITY)
                         .setContentTitle(alert.headline(name(alert.actor)))
@@ -144,9 +147,10 @@ object Notifier {
         }
     }
 
-    /** Removes all of Zino's notifications. */
-    fun clear(context: Context) {
-        context.getSystemService(NotificationManager::class.java).cancelAll()
+    /** Removes an account's notifications, which carry its id as their tag. */
+    fun clear(context: Context, account: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.activeNotifications.filter { it.tag == account }.forEach { manager.cancel(it.tag, it.id) }
     }
 }
 

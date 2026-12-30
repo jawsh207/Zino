@@ -184,7 +184,9 @@ fun ThreadScreen(screen: Screen.Thread) {
         }
     }
     val notes = remember(shown, rootId) { rootId?.let { threadOrder(shown, it) }.orEmpty() }
-    val draft = remember { NoteDraft() }
+    val where = "reply:${screen.id}"
+    val draft = remember { NoteDraft(core.unsentText(where), core::storedName) }
+    KeepUnsent(where, draft.value.text, draft::stored)
     var sending by remember { mutableStateOf(false) }
     var uploading by remember { mutableStateOf(false) }
     val attached = remember { mutableStateListOf<Upload>() }
@@ -200,7 +202,7 @@ fun ThreadScreen(screen: Screen.Thread) {
     fun sendVoice(parent: Event, voice: Recording) {
         sending = true
         unsent = parent to voice
-        scope.act(nav) {
+        core.scope.act(nav) {
             try {
                 core.replyVoice(parent, voice.bytes, voice.seconds, voice.waveform)
                 unsent = null
@@ -320,13 +322,25 @@ fun ThreadScreen(screen: Screen.Thread) {
                         onClick = {
                             val parent = target ?: return@FilledIconButton
                             sending = true
-                            scope.act(nav) {
+                            // Taken out of the box at once, so what's typed next isn't cleared with it.
+                            val text = withInvoice(draft.finalText(core::mentionRelays), invoice)
+                            val media = attached.toList()
+                            val undo = draft.take()
+                            val (answered, added) = replyTo to invoice
+                            attached.clear()
+                            invoice = null
+                            replyTo = null
+                            core.scope.act(nav) {
                                 try {
-                                    core.reply(parent, withInvoice(draft.finalText(core::mentionRelays), invoice), attached.toList())
-                                    draft.clear()
-                                    attached.clear()
-                                    invoice = null
-                                    replyTo = null
+                                    core.reply(parent, text, media)
+                                } catch (e: Exception) {
+                                    undo()
+                                    attached.addAll(0, media)
+                                    if (invoice == null) invoice = added
+                                    if (replyTo == null) replyTo = answered
+                                    // The screen may be gone; then this is all that's left of it.
+                                    if (core.unsentText(where).isBlank()) core.keepUnsent(where, draft.stored())
+                                    throw e
                                 } finally {
                                     sending = false
                                 }
@@ -360,7 +374,6 @@ fun ThreadScreen(screen: Screen.Thread) {
 fun HashtagScreen(tag: String) {
     val core = LocalCore.current
     val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
     val feed = remember(tag) { Feed(core, FeedSource.Hashtag(tag)) }
     val lists by core.lists.collectAsState()
     val following = remember(lists, tag) { core.followsHashtag(tag) }
@@ -374,7 +387,7 @@ fun HashtagScreen(tag: String) {
             TextButton(
                 {
                     busy = true
-                    scope.act(nav) {
+                    core.scope.act(nav) {
                         try {
                             core.setFollowedHashtag(tag, !following)
                         } finally {
@@ -454,7 +467,7 @@ fun ComposeScreen(quoteId: String?) {
     fun sendVoice(voice: Recording) {
         sending = true
         unsent = voice
-        scope.act(nav) {
+        core.scope.act(nav) {
             try {
                 core.postVoice(voice.bytes, voice.seconds, voice.waveform)
                 unsent = null
@@ -469,7 +482,7 @@ fun ComposeScreen(quoteId: String?) {
             androidx.compose.material3.Button(
                 onClick = {
                     sending = true
-                    scope.act(nav) {
+                    core.scope.act(nav) {
                         try {
                             val target = quoted
                             val body = withInvoice(draft.finalText(core::mentionRelays), invoice)
@@ -481,7 +494,8 @@ fun ComposeScreen(quoteId: String?) {
                                 core.clearNoteDraft()
                                 draft.clear()
                             }
-                            nav.pop()
+                            // Does nothing if the screen was left meanwhile, so it can't close another.
+                            scope.launch { nav.pop() }
                         } finally {
                             sending = false
                         }

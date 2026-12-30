@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.platform.LocalClipboardManager
 import app.struthio.nostr.data.Feed
 import app.struthio.nostr.data.FeedSource
+import kotlinx.coroutines.launch
 
 private val REPORT_TYPES get() = listOf(
     "spam" to str(R.string.spam),
@@ -96,11 +97,11 @@ private fun HighlightSheet(event: Event, onDismiss: () -> Unit) {
             Button(
                 {
                     busy = true
-                    scope.act(nav) {
+                    core.scope.act(nav) {
                         try {
                             core.highlight(event, passage, comment)
                             nav.say(str(R.string.highlighted))
-                            onDismiss()
+                            scope.launch { onDismiss() }
                         } finally {
                             busy = false
                         }
@@ -144,11 +145,11 @@ fun PageHighlightSheet(shared: SharedPassage, onDismiss: () -> Unit) {
             Button(
                 {
                     busy = true
-                    scope.act(nav) {
+                    core.scope.act(nav) {
                         try {
                             core.highlightPage(page, passage, comment)
                             nav.say(str(R.string.highlighted))
-                            onDismiss()
+                            scope.launch { onDismiss() }
                         } finally {
                             busy = false
                         }
@@ -170,7 +171,6 @@ fun NoteMenu(event: Event) {
     val core = LocalCore.current
     val nav = LocalNav.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val bookmarks by core.bookmarks.collectAsState()
     var open by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -188,7 +188,7 @@ fun NoteMenu(event: Event) {
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem(text = { Text(if (saved) str(R.string.remove_bookmark) else str(R.string.bookmark)) }, onClick = {
                 open = false
-                scope.act(nav) {
+                core.scope.act(nav) {
                     core.setBookmarked(event, !saved)
                     nav.say(if (saved) str(R.string.bookmark_removed) else str(R.string.bookmarked))
                 }
@@ -206,7 +206,7 @@ fun NoteMenu(event: Event) {
             }
             DropdownMenuItem(text = { Text(if (mutedHere.isEmpty()) str(R.string.mute_thread) else str(R.string.unmute_thread)) }, onClick = {
                 open = false
-                scope.act(nav) {
+                core.scope.act(nav) {
                     if (mutedHere.isEmpty()) core.muteThread(event) else core.unmuteThreads(mutedHere)
                     nav.say(if (mutedHere.isEmpty()) str(R.string.thread_muted) else str(R.string.thread_unmuted))
                 }
@@ -234,7 +234,7 @@ fun NoteMenu(event: Event) {
             confirmButton = {
                 TextButton({
                     deleting = false
-                    scope.act(nav) {
+                    core.scope.act(nav) {
                         core.deleteNote(event)
                         nav.say(str(R.string.note_deleted))
                     }
@@ -266,7 +266,7 @@ fun NoteMenu(event: Event) {
             confirmButton = {
                 TextButton({
                     reporting = false
-                    scope.act(nav) {
+                    core.scope.act(nav) {
                         core.report(event, type)
                         // Said first: the report is out even if the mute can't be saved.
                         nav.say(str(R.string.report_sent))

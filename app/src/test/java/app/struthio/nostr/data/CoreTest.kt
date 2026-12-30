@@ -228,4 +228,77 @@ class CoreTest {
         val poll = core.postPoll("which?", listOf("one", "two"), multiple = false, endsAt = null, sensitive = true)
         assertTrue(poll.tags.any { it.first() == "content-warning" })
     }
+
+    /** A signer that can be out of reach, like a remote one while Zino is in the background. */
+    private class AwaySigner(private val inner: LocalSigner) : app.struthio.nostr.core.Signer by inner {
+        var away = true
+
+        override suspend fun nip44Decrypt(payload: String, peer: String, background: Boolean): String =
+            if (away) error("away") else inner.nip44Decrypt(payload, peer, background)
+    }
+
+    @Test
+    fun privateMutesHoldWhileTheSignerIsAway() = runBlocking {
+        val signer = AwaySigner(alice)
+        core.signer.value = signer
+        val list = { person: String, at: Long ->
+            val content = runBlocking { alice.nip44Encrypt("""[["p","$person"]]""", alice.pubkey) }
+            alice.signNow(Draft(alice.pubkey, at, Kind.MUTES, listOf(listOf("word", "spam")), content))
+        }
+        val first = list(bob.pubkey, 1000)
+        core.store.insert(listOf(first to "wss://r"))
+        core.applyMutes(first)
+        assertEquals(setOf("spam"), core.mutedWords.value)
+        assertTrue(core.muted.value.isEmpty())
+        // The signer is back: the private part is opened after all.
+        signer.away = false
+        core.reopenLists()
+        assertEquals(setOf(bob.pubkey), core.muted.value)
+        // Away again, as after a restart in the background: what was opened last still holds.
+        signer.away = true
+        core.muted.value = emptySet()
+        core.applyMutes(first)
+        assertEquals(setOf(bob.pubkey), core.muted.value)
+        // An older list opened late doesn't undo a newer one.
+        signer.away = false
+        core.store.insert(listOf(list("c".repeat(64), 2000).also { core.applyMutes(it) } to "wss://r"))
+        core.applyMutes(first)
+        assertFalse(core.muted.value.isEmpty())
+        core.reopenLists()
+        core.applyMutes(core.store.latest(alice.pubkey, Kind.MUTES)!!)
+        assertEquals(setOf("c".repeat(64)), core.muted.value)
+    }
+
+    @Test
+    fun messagesFromSomeoneMutedAreKeptButNotShown() = runBlocking {
+        core.signer.value = bob
+        core.muted.value = setOf(alice.pubkey)
+        assertEquals(alice.pubkey, core.receiveWrap(fromAlice(Kind.DM, "hello?")))
+        assertTrue(core.rooms(bob.pubkey).isEmpty())
+        assertTrue(core.unreadRooms(bob.pubkey).isEmpty())
+        assertTrue(core.store.messages(room, 10, core.muted.value).isEmpty())
+        core.muted.value = emptySet()
+        assertEquals("hello?", core.rooms(bob.pubkey).single().last.content)
+        assertEquals(mapOf(room to 1), core.unreadRooms(bob.pubkey))
+    }
+
+    @Test
+    fun unsentTextIsKeptUntilItsGone() {
+        core.keepUnsent("chat:x", "half a thought")
+        assertEquals("half a thought", core.unsentText("chat:x"))
+        assertEquals("", core.unsentText("chat:y"))
+        core.keepUnsent("chat:x", "")
+        assertEquals("", core.unsentText("chat:x"))
+    }
+
+    @Test
+    fun changingAListWithoutAnAnswerIsRefused() {
+        core.signer.value = alice
+        val set = alice.signNow(Draft(alice.pubkey, nowSeconds(), Kind.FOLLOW_SET, listOf(listOf("d", "x"), listOf("title", "Old")), ""))
+        core.store.insert(listOf(set to "wss://r"))
+        // No relay is connected here, so the copy stored may be old.
+        assertThrows(UserError::class.java) { runBlocking { core.setInList("x", "Old", bob.pubkey, true) } }
+        assertThrows(UserError::class.java) { runBlocking { core.saveDmRelays(listOf("wss://new.example")) } }
+        assertEquals(0, core.store.outgoingCount())
+    }
 }

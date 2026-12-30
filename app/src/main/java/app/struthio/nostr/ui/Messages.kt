@@ -6,6 +6,10 @@
  */
 package app.struthio.nostr.ui
 
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.mutableIntStateOf
+import android.webkit.MimeTypeMap
 import app.struthio.nostr.str
 import app.struthio.nostr.R
 import androidx.compose.foundation.clickable
@@ -116,11 +120,11 @@ import java.util.Locale
 fun MessagesScreen() {
     val core = LocalCore.current
     val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
     val me = core.me ?: return
     val relays by core.dmRelays.collectAsState()
-    val rooms by liveQuery(emptyList<Room>()) { core.store.rooms(me) }
-    val unread by liveQuery(emptyMap<String, Int>(), me) { core.unreadRooms(me) }
+    val muted by core.muted.collectAsState()
+    val rooms by liveQuery(emptyList<Room>(), muted) { core.rooms(me) }
+    val unread by liveQuery(emptyMap<String, Int>(), me, muted) { core.unreadRooms(me) }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -134,7 +138,7 @@ fun MessagesScreen() {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(str(R.string.private_messages_need_an_inbox), style = MaterialTheme.typography.titleMedium)
                         Text(str(R.string.this_publishes_which_relays_hold_your), style = MaterialTheme.typography.bodyMedium)
-                        Button({ scope.act(nav) { core.setUpMessages() } }) { Text(str(R.string.set_up_messages)) }
+                        Button({ core.scope.act(nav) { core.setUpMessages() } }) { Text(str(R.string.set_up_messages)) }
                     }
                 }
             }
@@ -237,10 +241,20 @@ fun ChatScreen(room: String) {
     val members = remember(room) { room.split(',').toSet() }
     val others = members - me
     LaunchedEffect(room) { core.prepareChat(others) }
-    val messages by liveQuery(emptyList<Dm>(), room) { core.store.messages(room, 300) }
-    val reactions by liveQuery(emptyMap<String, List<DmReaction>>(), room) { core.store.dmReactions(room) }
+    val muted by core.muted.collectAsState()
+    // A chat with only muted people still shows what they wrote: opening it asks for that.
+    val hidden = remember(muted, room) { if (muted.containsAll(others)) emptySet() else muted }
+    // How many messages are read, growing as you scroll back.
+    var limit by remember(room) { mutableIntStateOf(MESSAGES_PAGE) }
+    val messages by liveQuery(emptyList<Dm>(), room, hidden, limit) { core.store.messages(room, limit, hidden) }
+    val reactions by liveQuery(emptyMap<String, List<DmReaction>>(), room, hidden) { core.store.dmReactions(room, hidden) }
     val byId = remember(messages) { messages.associateBy { it.id } }
     val list = rememberLazyListState()
+    // The list runs backwards, so its last row is the oldest message.
+    LaunchedEffect(list, messages.size) {
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.first { it >= limit - MESSAGES_PAGE / 10 }
+        if (messages.size >= limit) limit += MESSAGES_PAGE
+    }
     var replyTo by remember { mutableStateOf<Dm?>(null) }
     var acting by remember { mutableStateOf<Dm?>(null) }
     var picking by remember { mutableStateOf<Dm?>(null) }
@@ -249,9 +263,11 @@ fun ChatScreen(room: String) {
     fun react(dm: Dm, emoji: String) {
         // One of each emoji per person: tapping a reaction you've already sent does nothing.
         if (reactions[dm.id].orEmpty().any { it.sender == me && it.content == emoji }) return
-        scope.act(nav) { core.reactToMessage(members, dm, emoji) }
+        core.scope.act(nav) { core.reactToMessage(members, dm, emoji) }
     }
-    var text by remember { mutableStateOf("") }
+    val where = "chat:$room"
+    var text by remember(room) { mutableStateOf(core.unsentText(where)) }
+    KeepUnsent(where, text) { text }
     var sending by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf<FileMessage?>(null) }
@@ -268,7 +284,7 @@ fun ChatScreen(room: String) {
     fun attach(uri: Uri?) {
         if (uri == null) return
         sending = true
-        scope.act(nav) {
+        core.scope.act(nav) {
             try {
                 val prepared = core.media.prepareFile(uri)
                 core.sendFile(members, prepared.bytes, prepared.type, prepared.width, prepared.height)
@@ -284,7 +300,7 @@ fun ChatScreen(room: String) {
     fun sendVoice(voice: Recording) {
         sending = true
         unsent = voice
-        scope.act(nav) {
+        core.scope.act(nav) {
             try {
                 core.sendFile(members, voice.bytes, "audio/mp4", 0, 0)
                 unsent = null
@@ -299,14 +315,14 @@ fun ChatScreen(room: String) {
         val file = saving
         saving = null
         if (uri != null && file != null) {
-            scope.act(nav) {
+            core.scope.act(nav) {
                 val data = core.openFile(file)
                 context.contentResolver.openOutputStream(uri)?.use { it.write(data) }
                 nav.say(str(R.string.file_saved))
             }
         }
     }
-    LaunchedEffect(saving) { if (saving != null) saveFile.launch("zino-file") }
+    LaunchedEffect(saving) { saving?.let { saveFile.launch("zino-file" + fileEnding(it.type)) } }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         BackBar(subject ?: others.joinToString(", ") { core.displayName(it) }.ifEmpty { str(R.string.note_to_self) }) {
@@ -391,12 +407,22 @@ fun ChatScreen(room: String) {
                 FilledIconButton(
                     onClick = {
                         sending = true
-                        scope.act(nav) {
+                        // Taken out of the box at once, so what's typed next isn't cleared with it.
+                        val sent = text
+                        val (answered, name) = replyTo to newSubject
+                        text = ""
+                        replyTo = null
+                        newSubject = null
+                        core.scope.act(nav) {
                             try {
-                                core.sendMessage(members, text.trim(), replyTo, newSubject)
-                                text = ""
-                                replyTo = null
-                                newSubject = null
+                                core.sendMessage(members, sent.trim(), answered, name)
+                            } catch (e: Exception) {
+                                text = if (text.isBlank()) sent else "$sent\n$text"
+                                if (replyTo == null) replyTo = answered
+                                if (newSubject == null) newSubject = name
+                                // The screen may be gone; then this is all that's left of it.
+                                if (core.unsentText(where).isBlank()) core.keepUnsent(where, sent)
+                                throw e
                             } finally {
                                 sending = false
                             }
@@ -443,6 +469,16 @@ fun ChatScreen(room: String) {
             dismissButton = { TextButton({ renaming = false }) { Text(str(R.string.cancel)) } },
         )
     }
+}
+
+/** How many more messages are read each time you near the oldest one showing. */
+private const val MESSAGES_PAGE = 300
+
+/** The end of a file's name for its type, like ".pdf", so other apps know how to open it; empty if there's none. */
+private fun fileEnding(type: String): String = when (type) {
+    // What Android calls it, .mp4, reads as a video.
+    "audio/mp4" -> ".m4a"
+    else -> MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { ".$it" }.orEmpty()
 }
 
 /** The longest chat name, as NIP-14 suggests for subjects. */

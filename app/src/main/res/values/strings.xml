@@ -104,7 +104,6 @@
     <string name="couldn_t_find_that_post">Couldn\'t find that post</string>
     <string name="couldn_t_reach_your_remote_signer">Couldn\'t reach your remote signer\'s relays.</string>
     <string name="couldn_t_reach_your_wallet_x">Couldn\'t reach your wallet: %1$s</string>
-    <string name="couldn_t_set_your_status">Couldn\'t set your status</string>
     <string name="create_account">Create account</string>
     <string name="creating_invoice">Creating invoice…</string>
     <string name="add_an_invoice">Add a Lightning invoice</string>
@@ -267,6 +266,7 @@
     <string name="the_signer_app_did_not_answer">The signer app did not answer.</string>
     <string name="the_signer_app_failed">The signer app could not do this.</string>
     <string name="the_signer_app_refused">You turned this down in the signer app.</string>
+    <string name="this_list_has_changed">This list has changed since you opened it. Check it, then save again.</string>
     <string name="this_list_uses_an_old_format">This list has private entries in an old format, so Zino will not change it. Save it again in an app that uses the new format first.</string>
     <string name="this_zap_is_split">This zap is split between several people, and each share has its own invoice. Pay them one at a time.</string>
     <string name="time_now">now</string>

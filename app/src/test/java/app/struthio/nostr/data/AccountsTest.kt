@@ -83,4 +83,15 @@ class AccountsTest {
         }
         assertNull(first.signer.value)
     }
+
+    @Test
+    fun signingOutOfTheOnlyAccountStartsClean() {
+        val app = context as app.struthio.nostr.ZinoApp
+        val old = app.core
+        app.signedOut(old.accountId)
+        assertTrue(app.core !== old)
+        assertTrue(app.core.accountId != old.accountId)
+        assertEquals(listOf(Account(app.core.accountId)), app.accounts.list.value)
+        opened += app.core
+    }
 }

@@ -71,6 +71,18 @@ class NoteDraft(initial: String = "", nameOf: (String) -> String? = { null }) {
         return label
     }
 
+    /** Empties the text to send it, and returns what puts it back, before anything typed since. */
+    fun take(): () -> Unit {
+        val text = value.text
+        val who = mentions.toMap()
+        clear()
+        return {
+            val since = value.text
+            who.forEach { (name, pubkey) -> mentions.putIfAbsent(name, pubkey) }
+            value = (if (since.isBlank()) text else "$text\n$since").let { TextFieldValue(it, TextRange(it.length)) }
+        }
+    }
+
     /** Empties the text and its mentions. */
     fun clear() {
         value = TextFieldValue("")

@@ -246,7 +246,8 @@ fun App(core: Core, deepLink: MutableStateFlow<String?>) {
         val top = nav.stack.lastOrNull()
         val me = signer!!.pubkey
         val unreadAlerts by liveQuery(0, me) { core.unreadAlerts(me).size }
-        val unreadDms by liveQuery(0, me) { core.unreadRooms(me).values.sum() }
+        val muted by core.muted.collectAsState()
+        val unreadDms by liveQuery(0, me, muted) { core.unreadRooms(me).values.sum() }
 
         Scaffold(
             contentWindowInsets = WindowInsets(0),

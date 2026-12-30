@@ -94,6 +94,8 @@ class ZinoApp : Application() {
         launch { runCatching { active.backgroundCheck() } }
         for (account in accounts.list.value) {
             if (account.pubkey == null || account.id == active.accountId) continue
+            // Opening an account reads its database and lists, so not just to find there's nothing to do.
+            if (!Core.checkDue(getSharedPreferences(Accounts.settingsName(account.id), MODE_PRIVATE))) continue
             launch {
                 val other = Core(this@ZinoApp, account.id, accounts)
                 try {
@@ -128,16 +130,14 @@ class ZinoApp : Application() {
     }
 
     /**
-     * An account signed out. With others on the phone it's removed and the most recently added
-     * signed-in one takes over; the last account just stays, empty, showing sign-in.
+     * An account signed out and is removed. The most recently added signed-in one takes over, or a new
+     * empty one that shows sign-in: with a Core and files of its own, so nothing of the last account,
+     * like its feeds, is there for whoever signs in next. Call on the main thread.
      */
-    private fun signedOut(id: String) {
+    internal fun signedOut(id: String) {
         val others = accounts.list.value.filter { it.id != id }
-        if (others.isEmpty()) {
-            accounts.remove(id)
-            return
-        }
-        switchTo(others.lastOrNull { it.pubkey != null }?.id ?: others.last().id)
+        val next = others.lastOrNull { it.pubkey != null } ?: others.lastOrNull() ?: accounts.add()
+        switchTo(next.id)
         forget(id)
     }
 

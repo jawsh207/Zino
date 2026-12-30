@@ -9,6 +9,8 @@ import app.struthio.nostr.R
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
@@ -82,7 +84,11 @@ class MediaUploader(private val core: Core, private val context: Context) {
             straight
         }
         val out = ByteArrayOutputStream()
-        sized.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        // JPEG can't be see-through: anything clear would come out black.
+        val solid = if (!sized.hasAlpha()) sized else Bitmap.createBitmap(sized.width, sized.height, Bitmap.Config.ARGB_8888).also {
+            Canvas(it).apply { drawColor(Color.WHITE) }.drawBitmap(sized, 0f, 0f, null)
+        }
+        solid.compress(Bitmap.CompressFormat.JPEG, 85, out)
         Prepared(out.toByteArray(), "image/jpeg", sized.width, sized.height)
     }
 

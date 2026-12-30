@@ -483,4 +483,16 @@ class NewNipsTest {
         assertEquals(tags.drop(1) + listOf(github.tag()), withIdentities(tags, listOf(github), emptyList()))
         assertEquals(tags.drop(1), withIdentities(tags, emptyList(), listOf(Identity("github", "Ann", "1"))))
     }
+
+    @Test
+    fun aFilterKnowsWhatItAskedFor() {
+        val e = Event("a".repeat(64), "b".repeat(64), 100, Kind.NOTE, listOf(listOf("t", "Art"), listOf("p", "c".repeat(64))), "", "")
+        assertTrue(Filter().matches(e))
+        assertTrue(Filter(ids = listOf(e.id), authors = listOf(e.pubkey), kinds = listOf(Kind.NOTE)).matches(e))
+        assertTrue(Filter(tags = mapOf("t" to listOf("art"))).matches(e))
+        assertTrue(Filter(tags = mapOf("d" to listOf(""))).matches(e))
+        assertFalse(Filter(authors = listOf("d".repeat(64))).matches(e))
+        assertFalse(Filter(kinds = listOf(Kind.METADATA)).matches(e))
+        assertFalse(Filter(tags = mapOf("p" to listOf("d".repeat(64)))).matches(e))
+    }
 }

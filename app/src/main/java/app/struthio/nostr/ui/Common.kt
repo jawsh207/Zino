@@ -38,11 +38,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,7 +113,28 @@ fun <T> liveQuery(initial: T, vararg keys: Any?, query: () -> T): State<T> {
     }
 }
 
-/** Runs an action and shows any failure as a message. */
+/**
+ * Keeps text that isn't sent yet on the phone, [where] saying what it's for: shortly after typing
+ * stops, and when the screen is left. [stored] is the text in the form to keep.
+ */
+@Composable
+fun KeepUnsent(where: String, text: String, stored: () -> String) {
+    val core = LocalCore.current
+    val now by rememberUpdatedState(stored)
+    LaunchedEffect(where, text) {
+        delay(400)
+        core.keepUnsent(where, now())
+    }
+    DisposableEffect(where) {
+        onDispose { core.keepUnsent(where, now()) }
+    }
+}
+
+/**
+ * Runs an action and shows any failure as a message. Anything that sends or changes something runs in
+ * `core.scope`, as a screen's own scope stops halfway when the screen is left; that scope is then
+ * only for what the screen does afterwards, like closing itself.
+ */
 fun CoroutineScope.act(nav: Nav, block: suspend () -> Unit) = launch(Dispatchers.IO) {
     try {
         block()

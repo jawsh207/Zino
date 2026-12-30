@@ -101,7 +101,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -162,7 +161,6 @@ fun ProfileScreen(pubkey: String) {
     val core = LocalCore.current
     val nav = LocalNav.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val feed = remember(pubkey) { Feed(core, FeedSource.Author(pubkey)) }
     DisposableEffect(feed) {
         feed.start()
@@ -271,7 +269,7 @@ fun ProfileScreen(pubkey: String) {
                         val following = pubkey in follows
                         val click = {
                             busy = true
-                            scope.act(nav) {
+                            core.scope.act(nav) {
                                 try {
                                     core.setFollowing(pubkey, !following)
                                 } finally {
@@ -334,7 +332,7 @@ fun ProfileScreen(pubkey: String) {
                         val isMuted = pubkey in muted
                         DropdownMenuItem(text = { Text(if (isMuted) str(R.string.unmute) else str(R.string.mute)) }, onClick = {
                             menu = false
-                            scope.act(nav) { core.setMuted(pubkey, !isMuted) }
+                            core.scope.act(nav) { core.setMuted(pubkey, !isMuted) }
                         })
                     }
                 }
@@ -348,15 +346,10 @@ fun ProfileScreen(pubkey: String) {
             onDismiss = { editingStatus = false },
         ) { text, hours ->
             editingStatus = false
-            scope.launch {
-                try {
-                    core.setStatus(text, hours)
-                    val others = statuses.filter { it.music }
-                    statuses = (if (text.isBlank()) emptyList() else listOf(Status(text.trim(), false, null))) + others
-                    nav.say(if (text.isBlank()) str(R.string.status_cleared) else str(R.string.status_set))
-                } catch (e: Exception) {
-                    nav.say(e.message ?: str(R.string.couldn_t_set_your_status))
-                }
+            core.scope.act(nav) {
+                core.setStatus(text, hours)
+                statuses = (if (text.isBlank()) emptyList() else listOf(Status(text.trim(), false, null))) + statuses.filter { it.music }
+                nav.say(if (text.isBlank()) str(R.string.status_cleared) else str(R.string.status_set))
             }
         }
     }

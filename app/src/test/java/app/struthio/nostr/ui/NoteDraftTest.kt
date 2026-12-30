@@ -55,4 +55,16 @@ class NoteDraftTest {
         // Without a stored name, the start of the npub stands in.
         assertEquals("hi @${Nip19.npub(ann).take(12)} !", NoteDraft(stored).value.text)
     }
+
+    @Test
+    fun aReplyThatFailsComesBackBeforeWhatWasTypedSince() {
+        val draft = NoteDraft()
+        draft.type("@an")
+        draft.choose("ann", ann)
+        val undo = draft.take()
+        assertEquals("", draft.value.text)
+        draft.type("next")
+        undo()
+        assertEquals("${link(ann)} \nnext", draft.finalText { emptyList() })
+    }
 }

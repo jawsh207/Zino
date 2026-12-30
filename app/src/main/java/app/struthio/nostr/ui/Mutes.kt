@@ -37,7 +37,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +67,6 @@ private fun threadLine(event: Event): String =
 fun MutesScreen() {
     val core = LocalCore.current
     val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
     val words by core.mutedWords.collectAsState()
     val tags by core.mutedTags.collectAsState()
     val mutedThreads by core.mutedThreads.collectAsState()
@@ -83,7 +81,7 @@ fun MutesScreen() {
     fun change(term: MutedTerm, mute: Boolean) {
         if (busy) return
         busy = true
-        scope.act(nav) {
+        core.scope.act(nav) {
             try {
                 core.setMutedTerm(if (term.hashtag) "t" else "word", term.text, mute)
                 if (mute) input = ""
@@ -97,7 +95,7 @@ fun MutesScreen() {
     fun unmute(thread: String) {
         if (busy) return
         busy = true
-        scope.act(nav) {
+        core.scope.act(nav) {
             try {
                 core.unmuteThreads(setOf(thread))
             } finally {

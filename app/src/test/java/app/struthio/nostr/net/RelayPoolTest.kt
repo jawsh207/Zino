@@ -366,4 +366,19 @@ class RelaySignInTest {
         withTimeout(5_000) { while (closed.get() == 0) delay(20) }
         relay.close()
     }
+
+    @Test
+    fun anAnswerThatWasNotAskedForIsDropped() = runBlocking {
+        val asked = LocalSigner(Keys.generate())
+        val other = LocalSigner(Keys.generate())
+        val events = listOf(asked, other).map { it.signNow(Draft(it.pubkey, nowSeconds(), Kind.PAYMENT_TARGETS, listOf(listOf("payto", "bitcoin", "x")), "")) }
+        val relay = FakeRelay { message, send, _ ->
+            events.forEach { send("""["EVENT","${message.getString(1)}",${it.toJson()}]""") }
+            send("""["EOSE","${message.getString(1)}"]""")
+        }
+        val found = java.util.concurrent.CopyOnWriteArrayList<String>()
+        pool.query(setOf(relay.url), listOf(Filter(authors = listOf(asked.pubkey), kinds = listOf(Kind.PAYMENT_TARGETS))), 5_000) { e, _ -> found += e.pubkey }
+        assertEquals(listOf(asked.pubkey), found.toList())
+        relay.close()
+    }
 }

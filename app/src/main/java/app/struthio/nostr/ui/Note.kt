@@ -742,7 +742,6 @@ private fun RowScope.ActionButton(
 private fun Actions(event: Event, onReply: ((Event) -> Unit)? = null) {
     val core = LocalCore.current
     val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
     LaunchedEffect(event.id) { core.wantStats(event.id) }
     val stats = core.stats[event.id] ?: Stats()
     val colors = MaterialTheme.colorScheme
@@ -768,7 +767,7 @@ private fun Actions(event: Event, onReply: ((Event) -> Unit)? = null) {
             DropdownMenu(boostMenu, { boostMenu = false }) {
                 DropdownMenuItem(text = { Text(str(R.string.boost)) }, onClick = {
                     boostMenu = false
-                    scope.act(nav) { core.boost(event) }
+                    core.scope.act(nav) { core.boost(event) }
                 })
                 DropdownMenuItem(text = { Text(str(R.string.quote)) }, onClick = {
                     boostMenu = false
@@ -786,7 +785,7 @@ private fun Actions(event: Event, onReply: ((Event) -> Unit)? = null) {
             onLongClick = { picking = true },
         ) {
             // A tap gives a purple heart, and a second tap takes the reaction back.
-            scope.act(nav) { if (stats.mine != null) core.unreact(event) else core.react(event) }
+            core.scope.act(nav) { if (stats.mine != null) core.unreact(event) else core.react(event) }
         }
         ActionButton(
             if (stats.mineZapped) Icons.Rounded.Bolt else Icons.Outlined.Bolt,
@@ -798,7 +797,7 @@ private fun Actions(event: Event, onReply: ((Event) -> Unit)? = null) {
     if (picking) {
         EmojiSheet({ emoji ->
             picking = false
-            scope.act(nav) { core.react(event, emoji) }
+            core.scope.act(nav) { core.react(event, emoji) }
         }) { picking = false }
     }
 }

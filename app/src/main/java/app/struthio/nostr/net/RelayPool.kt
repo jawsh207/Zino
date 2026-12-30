@@ -998,6 +998,11 @@ class RelayPool(
                         note(url, "dropped kind ${raw.optInt("kind", -1)}: could not be parsed")
                         return
                     }
+                    // A relay could answer with anything, like someone else's payment address for the one asked about.
+                    if (sub.filters.none { it.matches(event) }) {
+                        note(url, "sent kind ${event.kind} that wasn't asked for")
+                        return
+                    }
                     if (accept(event, url)) sub.onEvent(event, url)
                 }
                 "NEG-MSG" -> synchronized(lock) { negs[msg.optString(1)] }?.second?.invoke(msg.optString(2))

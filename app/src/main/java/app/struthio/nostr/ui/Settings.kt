@@ -103,6 +103,7 @@ import app.struthio.nostr.data.Core
 import app.struthio.nostr.data.ExternalSigner
 import app.struthio.nostr.net.AppLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.struthio.nostr.data.Notifier
 import app.struthio.nostr.data.SignerBridge
@@ -450,7 +451,8 @@ private fun MediaServersDialog(onClose: () -> Unit) {
     val core = LocalCore.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
-    var servers by remember { mutableStateOf(core.mediaServers().joinToString("\n")) }
+    val shown = remember { core.mediaServers() }
+    var servers by remember { mutableStateOf(shown.joinToString("\n")) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(str(R.string.media_servers)) },
@@ -466,10 +468,10 @@ private fun MediaServersDialog(onClose: () -> Unit) {
                 if (list.isEmpty()) {
                     nav.say(str(R.string.servers_start_with_https))
                 } else {
-                    scope.act(nav) {
-                        core.saveMediaServers(list)
+                    core.scope.act(nav) {
+                        core.saveMediaServers(list, shown)
                         nav.say(str(R.string.media_servers_saved))
-                        onClose()
+                        scope.launch { onClose() }
                     }
                 }
             }) { Text(str(R.string.save)) }
@@ -583,7 +585,7 @@ fun EditProfileScreen() {
                 Button(
                     onClick = {
                         saving = true
-                        scope.act(nav) {
+                        core.scope.act(nav) {
                             try {
                                 core.saveProfile(
                                     mapOf(
@@ -601,7 +603,8 @@ fun EditProfileScreen() {
                                     core.changePaymentTargets(added = payments - before.toSet(), removed = before - payments.toSet())
                                 }
                                 nav.say(str(R.string.profile_saved))
-                                nav.pop()
+                                // Does nothing if the screen was left meanwhile, so it can't close another.
+                                scope.launch { nav.pop() }
                             } finally {
                                 saving = false
                             }

@@ -316,6 +316,23 @@ class Filter(
     val limit: Int? = null,
     val search: String? = null,
 ) {
+    // Looked up for every event that comes in, and there can be hundreds of authors.
+    private val idSet by lazy { ids?.toHashSet() }
+    private val authorSet by lazy { authors?.toHashSet() }
+
+    /**
+     * True if an event is what this asks for. Times aren't looked at, as clocks differ, and neither is
+     * a search, as only the relay knows what it matched. Hashtags may differ in letter case.
+     */
+    fun matches(e: Event): Boolean =
+        idSet?.contains(e.id) != false && authorSet?.contains(e.pubkey) != false && kinds?.contains(e.kind) != false &&
+            tags.all { (name, values) ->
+                val found = e.tags.filter { it.size > 1 && it[0] == name }.map { it[1] }
+                // An address with an empty name can be written without the tag.
+                (name == "d" && found.isEmpty() && "" in values) ||
+                    found.any { value -> value in values || (name == "t" && values.any { it.equals(value, ignoreCase = true) }) }
+            }
+
     /** The filter as JSON, leaving out whatever isn't set. */
     fun toJson(): String = StringBuilder("{").apply {
         var first = true
