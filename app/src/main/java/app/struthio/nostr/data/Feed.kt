@@ -67,6 +67,54 @@ class Feed(private val core: Core, private val source: FeedSource) {
     /** Requests a relay said it has nothing older for (NIP-67), as the relay and the authors asked about. */
     private val exhausted = java.util.concurrent.ConcurrentHashMap.newKeySet<Pair<String, List<String>>>()
 
+    /**
+     * What one relay has sent of this feed. Up to [top] nothing is missing; [oldest] is how far back
+     * the answer now coming in reaches, until the relay is done and new posts arrive live.
+     */
+    private class Stream(var top: Long?) {
+        var oldest: Long? = null
+        var live = false
+        var complete = false
+
+        /** A request went out: what follows is its answer, not live posts. */
+        fun asked() = synchronized(this) {
+            live = false
+            oldest = null
+        }
+
+        /** Notes a post's time. */
+        fun saw(createdAt: Long) = synchronized(this) {
+            if (live) top = maxOf(top ?: 0L, minOf(createdAt, nowSeconds())) else oldest = minOf(oldest ?: createdAt, createdAt)
+        }
+
+        /** The answer is complete. Returns the time it reaches back to and [top], if posts between them may be missing. */
+        fun answered(): Pair<Long, Long>? = synchronized(this) {
+            val from = oldest
+            val to = top
+            val missing = from != null && to != null && from > to && !complete
+            live = true
+            oldest = null
+            top = nowSeconds()
+            // A relay's word that it sent everything is about this answer only.
+            complete = false
+            if (missing) from!! to to!! else null
+        }
+    }
+
+    /**
+     * A stretch of time a relay may have posts from that it didn't send, as one answer holds only so
+     * many: after a day away the newest fifty can all be from the last hour. They're asked for when
+     * you scroll near them.
+     */
+    private class Gap(val relay: String, val authors: List<String>?, @Volatile var from: Long, val downTo: Long)
+
+    private val gaps = java.util.concurrent.CopyOnWriteArrayList<Gap>()
+    private val streams = java.util.concurrent.CopyOnWriteArrayList<Stream>()
+    private var fillJob: Job? = null
+
+    /** Relays that haven't sent their first answer, or failed to, since the feed started. */
+    private val waiting = java.util.concurrent.atomic.AtomicInteger(0)
+
     /** Notes and polls, picture and video posts, articles, and boosts of them. */
     private val kinds = Kind.POSTS + Kind.REPOST +
         // A profile also has tabs for comments and for boosts of things other than notes.
@@ -104,6 +152,8 @@ class Feed(private val core: Core, private val source: FeedSource) {
      * mid-start can't open subscriptions afterwards that nothing would close.
      */
     fun stop() {
+        rememberSynced()
+        streams.clear()
         startJob?.cancel()
         muteJob?.cancel()
         subs.forEach(core.pool::close)
@@ -181,7 +231,12 @@ class Feed(private val core: Core, private val source: FeedSource) {
      * twice.
      */
     private suspend fun subscribe() {
-        val newest = byId.values.maxOfOrNull { it.createdAt }
+        val shown = synchronized(byId) { byId.values.maxOfOrNull { it.createdAt } }?.let { minOf(it, nowSeconds()) }
+        // Single posts reach the database in other ways too, like the widget's check, so the newest
+        // one stored doesn't mean everything before it is.
+        val synced = if (source == FeedSource.Following) core.prefs.getLong(SYNCED_KEY, 0L).takeIf { it > 0 } else null
+        // Gaps already noted cover what's missing before the posts showing.
+        val newest = if (gaps.isEmpty()) shown?.let { minOf(it, synced ?: it) } else shown
         coverage = when (val s = source) {
             FeedSource.Following -> core.outbox(core.follows.value)
             is FeedSource.Author -> {
@@ -195,19 +250,34 @@ class Feed(private val core: Core, private val source: FeedSource) {
             else -> feedRelays().associateWith { emptySet() }
         }
         exhausted.clear()
-        val waiting = java.util.concurrent.atomic.AtomicInteger(0)
+        waiting.set(0)
         for ((relay, authors) in coverage) {
             if ((source == FeedSource.Following || source is FeedSource.People) && authors.isEmpty()) continue
             val groups = if (authors.isEmpty()) listOf(null) else authors.chunked(Core.MAX_AUTHORS)
             for (group in groups) {
                 waiting.incrementAndGet()
+                val stream = Stream(newest)
+                streams += stream
                 val sub = core.pool.subscribe(
                     setOf(relay),
-                    listOf(filterFor(group, newest?.minus(3600))),
-                    onDone = { _, _ -> waiting.decrementAndGet() },
-                    // Only a request without a start time covers everything the relay has.
-                    onHint = { url, hint -> if (newest == null && hint == Completeness.FINISHED) exhausted += url to group.orEmpty() },
-                    onEvent = ::receive,
+                    listOf(filterFor(group, newest?.minus(OVERLAP_S))),
+                    onDone = { url, ok ->
+                        if (ok) stream.answered()?.let { (from, to) -> gaps += Gap(url, group, from, to - OVERLAP_S) }
+                        waiting.decrementAndGet()
+                        rememberSynced()
+                    },
+                    onHint = { url, hint ->
+                        if (hint == Completeness.FINISHED) {
+                            stream.complete = true
+                            // Only a request without a start time covers everything the relay has.
+                            if (newest == null) exhausted += url to group.orEmpty()
+                        }
+                    },
+                    onSent = { stream.asked() },
+                    onEvent = { event, url ->
+                        stream.saw(event.createdAt)
+                        receive(event, url)
+                    },
                 )
                 subs += sub
                 // Stopped meanwhile: stop() may already have closed the others, so close this one here.
@@ -277,6 +347,41 @@ class Feed(private val core: Core, private val source: FeedSource) {
             return
         }
         notes.value = synchronized(byId) { byId.values.sortedByDescending { it.createdAt } }
+    }
+
+    /**
+     * Remembers up to when Following has everything its relays sent, once no gaps are left, so the
+     * next start knows from where posts may be missing.
+     */
+    private fun rememberSynced() {
+        if (source != FeedSource.Following || gaps.isNotEmpty() || waiting.get() > 0) return
+        val heard = streams.filter { it.live }
+        if (heard.isEmpty()) return
+        core.prefs.edit().putLong(SYNCED_KEY, heard.minOf { it.top ?: return }).apply()
+    }
+
+    /** You've scrolled near posts from [time]: asks for any that a relay left out from there up. */
+    fun reached(time: Long) {
+        if (fillJob?.isActive == true) return
+        val open = gaps.filter { it.from >= time }
+        if (open.isEmpty()) return
+        fillJob = core.scope.launch {
+            coroutineScope { open.forEach { gap -> launch { fill(gap) } } }
+            flush()
+            rememberSynced()
+        }
+    }
+
+    /** Asks for the next page of a gap, and closes it once the relay has nothing more in it. */
+    private suspend fun fill(gap: Gap) {
+        val oldest = java.util.concurrent.atomic.AtomicLong(gap.from)
+        val page = core.pool.page(gap.relay, filterFor(gap.authors, gap.downTo, gap.from), 5000) { event, relay ->
+            oldest.accumulateAndGet(event.createdAt) { a, b -> minOf(a, b) }
+            receive(event, relay)
+        }
+        // No answer: it stays open, to be tried again.
+        if (!page.answered) return
+        if (page.hint == Completeness.FINISHED || oldest.get() >= gap.from || oldest.get() <= gap.downTo) gaps -= gap else gap.from = oldest.get()
     }
 
     /** Loads older posts when you near the end: from the database first, then from relays. */
@@ -375,6 +480,10 @@ class Feed(private val core: Core, private val source: FeedSource) {
         const val PAGE = 50
         /** How far ahead of ours another phone's clock may run. */
         const val CLOCK_SLACK_S = 15 * 60L
+        /** How far before the newest post shown relays are asked from, for ones that arrived late. */
+        const val OVERLAP_S = 3600L
+        /** Saved setting: up to when Following is complete. */
+        const val SYNCED_KEY = "following_synced"
         const val FIRST_ANSWER_MS = 10_000L
         const val TRENDING_KEY = "trending_ids"
     }

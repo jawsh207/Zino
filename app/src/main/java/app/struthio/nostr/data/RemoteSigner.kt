@@ -149,10 +149,11 @@ class RemoteSigner(
             try {
                 val sent = pool.publishFirst(client.signNow(draft), relays.toSet())
                 if (!sent.ok) throw UserError(str(R.string.couldn_t_reach_your_remote_signer))
-                // Approving on a web page can take a while, so an auth challenge earns a longer wait.
+                // Long enough to approve on a web page, when the signer asks for that first.
                 val reply = withTimeoutOrNull(timeoutMs) { answer.await() }
                     ?: throw UserError(str(R.string.your_remote_signer_didn_t_answer))
-                reply.optString("error").takeIf { it.isNotBlank() }?.let { throw UserError(str(R.string.remote_signer_x, it)) }
+                // Some signers always send the field, as null when all went well.
+                reply.optString("error").takeIf { !reply.isNull("error") && it.isNotBlank() }?.let { throw UserError(str(R.string.remote_signer_x, it)) }
                 return reply.optString("result")
             } finally {
                 waiting.remove(id)

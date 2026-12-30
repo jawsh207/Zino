@@ -38,13 +38,15 @@ Each account on the phone has its own database, settings and secrets files (`dat
 - **Signing out** clears that account. If there are others, it's removed and another one takes over. Its files are deleted a little later, once the closed `Core` has let go of them.
 - **Notifications** are checked for every signed-in account (see Notifications below).
 
+**Changes from other devices.** Your own lists, settings and unfinished note are fetched when the session starts, and again when the app comes back to the front or the network returns, if that's been more than ten minutes or never worked (`Core.catchUp`).
+
 ## Relays
 
 `net/RelayPool.kt` keeps one connection per relay, opened only while something needs it and only while the app is on screen. Connections close shortly after the app goes away.
 
 - **Subscriptions.** A `Subscription` asks some relays for events matching some filters. Requests go out one at a time and only a few stay open per relay, because relays limit both.
 - **Posting.** `publish` sends an event to a set of relays and collects each one's answer.
-- **Sign-in (NIP-42).** Only when a relay demands it. Requests waiting on sign-in are sent again once it succeeds.
+- **Sign-in (NIP-42).** Only when a relay demands it. Requests waiting on sign-in are sent again once it succeeds; one still refused after that isn't tried again.
 - **Failing relays rest.** A relay that keeps failing, refuses us or rate-limits us is left alone for a while, so a dead relay doesn't slow everything down. A failure while the phone has no network doesn't count against any relay. A relay that answers with an HTTP error (a 503, say) keeps its pause through a network change, since its server was reached. One that turns us away, isn't a relay at all, has a name that no longer exists, or gives server errors try after try rests for half an hour, then twice as long each time after that, up to a day. Those rests are kept in `net/RelayStats.kt`, so they survive a restart, and end once the relay lets us in, including from a relay screen check. After a failed try, a relay isn't dialled again for a few seconds, however many requests want it.
 - **Relays that won't take posts.** A relay that refuses a post with `restricted:`, or with `blocked:` and a reason like payment or writes being off, isn't sent more posts for half an hour. Posts to it fail at once with what it said. Our relay list (kind 10002) goes only to the inboxes of tagged people that took the post. Only posts, replies, boosts, reactions and the like are sent to the people they tag (`Kind.ADDRESSED`): a mute list, follow list or report names people without being for them.
 - **Has the relay sent everything? (NIP-67)** A relay may add `finish` or `more` to its end of stored events, which `completeness` reads. A feed doesn't ask a relay that said `finish` for older posts again until it's refreshed. The private message inbox wants everything, so unless a relay says `finish`, `RelayPool.older` asks for older messages page by page until one brings nothing older, up to 20 pages; many relays stop at a few hundred without saying so. Which relays have been read to the end is remembered (`dm_history`), so if the app closes partway through, the next start asks for everything again instead of only what is new. Hints after a reconnect are ignored, as only newer events were asked for.
@@ -97,6 +99,8 @@ A feed:
 1. shows what's stored straight away: Following from the people you follow, Global and Relays from the posts first seen on those relays, Trending from the last list it worked out,
 2. asks relays for anything newer and keeps listening,
 3. loads older posts as you near the end of the list.
+
+One answer holds only so many posts, so after some time away the newest ones may not reach back to what's stored. A feed notes such a gap for each relay (`Gap` in `data/Feed.kt`) and asks for the posts in it, page by page, as you scroll near them. For Following it also remembers up to when it was complete (`following_synced`), since single posts get stored in other ways too, like the widget's check.
 
 A feed says "Nothing here yet" only after its relays have answered (or 10 seconds have passed), not while they're still loading. The Home tab's feeds are kept in `Core.homeFeeds`, so switching tabs and coming back shows the same posts.
 

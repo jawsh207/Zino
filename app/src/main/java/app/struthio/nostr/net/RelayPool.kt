@@ -69,6 +69,8 @@ class Subscription internal constructor(
     internal val onDone: (String, Boolean) -> Unit,
     /** Called just before [onDone] when a relay says whether it sent everything asked for (NIP-67). */
     internal val onHint: (String, Completeness) -> Unit = { _, _ -> },
+    /** Called each time a relay is sent the request, the first time and after a reconnect. */
+    internal val onSent: (String) -> Unit = {},
 ) {
     internal val request: String by lazy { requestFor(filters) }
 
@@ -169,9 +171,10 @@ class RelayPool(
         filters: List<Filter>,
         onDone: (String, Boolean) -> Unit = { _, _ -> },
         onHint: (String, Completeness) -> Unit = { _, _ -> },
+        onSent: (String) -> Unit = {},
         onEvent: (Event, String) -> Unit,
     ): Subscription {
-        val sub = Subscription("s${nextId.incrementAndGet()}", urls, filters, onEvent, onDone, onHint)
+        val sub = Subscription("s${nextId.incrementAndGet()}", urls, filters, onEvent, onDone, onHint, onSent)
         urls.forEach { relay(it).add(sub) }
         return sub
     }
@@ -543,6 +546,12 @@ class RelayPool(
         @Volatile
         var signInRefused = false
         private val waitingForAuth = LinkedHashSet<String>()
+
+        /**
+         * Requests already sent again after signing in on this connection. A relay that still wants
+         * sign-in then won't be satisfied by another, and would be asked without end.
+         */
+        private val sentAfterAuth = HashSet<String>()
         private var idleJob: Job? = null
 
         // Set when this relay said it doesn't support COUNT (NIP-45).
@@ -612,13 +621,14 @@ class RelayPool(
                             pumping = false
                         }
                         // After a reconnect, only what's newer than what this relay already sent.
-                        n?.let { sub -> caughtUp[sub.id]?.let { sub.requestSince(it - CATCH_UP_MARGIN_S) } ?: sub.request }
+                        n?.let { sub -> sub to (caughtUp[sub.id]?.let { sub.requestSince(it - CATCH_UP_MARGIN_S) } ?: sub.request) }
                     }
                     if (next == null) {
                         held.forEach { socket?.send(it) }
                         break
                     }
-                    socket?.send(next)
+                    next.first.onSent(url)
+                    socket?.send(next.second)
                     delay(REQ_SPACING_MS)
                 }
             }
@@ -629,6 +639,7 @@ class RelayPool(
             val wasOpen = synchronized(lock) {
                 subs.remove(sub.id)
                 val wasSent = sent.remove(sub.id)
+                sentAfterAuth.remove(sub.id)
                 pump()
                 scheduleIdleClose()
                 wasSent && open
@@ -842,6 +853,7 @@ class RelayPool(
                 challenge = null
                 authEventId = null
                 waitingForAuth.clear()
+                sentAfterAuth.clear()
                 current = subs.values.toList()
                 if (offline || replaced) {
                     // Kept: sent again once connected, if their senders are still waiting.
@@ -1038,7 +1050,7 @@ class RelayPool(
                         return
                     }
                     val sub = synchronized(lock) { subs[id] } ?: return
-                    if ("auth-required" in reason && signer() != null && !signInRefused) { // Damus puts "ERROR: " before it.
+                    if ("auth-required" in reason && signer() != null && !signInRefused && synchronized(lock) { sentAfterAuth.add(id) }) { // Damus puts "ERROR: " before it.
                         AppLog.add("$url asked for sign-in: $reason")
                         synchronized(lock) { waitingForAuth += id }
                         authenticate()

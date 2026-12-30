@@ -311,3 +311,45 @@ class PublishRetryTest {
         assertFalse(pool.publishFirst(note(), setOf("ws://127.0.0.1:$closedPort"), timeoutMs = 1500).maybeSent)
     }
 }
+
+/** Signing in to relays that ask for it (NIP-42). */
+class RelaySignInTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val signer = LocalSigner(Keys.generate())
+    private val pool = RelayPool(scope) { signer }.apply { activityStarted() }
+
+    @After
+    fun tearDown() = scope.cancel()
+
+    /** A relay that takes sign-ins and answers requests with [answer], given whether we signed in. */
+    private fun asking(answer: (String, Boolean) -> String): FakeRelay {
+        val signedIn = java.util.concurrent.atomic.AtomicBoolean()
+        return FakeRelay(
+            onOther = { m, send ->
+                if (m.getString(0) == "AUTH") {
+                    signedIn.set(true)
+                    send("""["OK","${m.getJSONObject(1).getString("id")}",true,""]""")
+                }
+            },
+        ) { m, send, _ ->
+            send("""["AUTH","challenge"]""")
+            send(answer(m.getString(1), signedIn.get()))
+        }
+    }
+
+    @Test
+    fun aRequestGoesAgainOnceSignedIn() = runBlocking {
+        val relay = asking { id, signedIn -> if (signedIn) """["EOSE","$id"]""" else """["CLOSED","$id","auth-required: sign in"]""" }
+        assertEquals(setOf(relay.url), pool.query(setOf(relay.url), listOf(Filter(kinds = listOf(Kind.NOTE))), 3000) { _, _ -> })
+        relay.close()
+    }
+
+    @Test
+    fun aRelayThatIsNeverSatisfiedIsNotAskedWithoutEnd() = runBlocking {
+        val relay = asking { id, _ -> """["CLOSED","$id","auth-required: not you"]""" }
+        assertTrue(pool.query(setOf(relay.url), listOf(Filter(kinds = listOf(Kind.NOTE))), 3000) { _, _ -> }.isEmpty())
+        delay(300)
+        assertEquals(2, relay.requests.get())
+        relay.close()
+    }
+}

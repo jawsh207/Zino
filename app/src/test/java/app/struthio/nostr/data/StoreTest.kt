@@ -386,4 +386,24 @@ class StoreTest {
         assertNotNull(store.event(saved.id))
         assertNull(store.event(other.id))
     }
+
+    @Test
+    fun aLightningAddressThatCouldNotBeAskedIsTriedAgainSoon() {
+        val now = 10_000_000L
+        val note = event(alice, Kind.NOTE, 100)
+        val request = event(bob, Kind.ZAP_REQUEST, 100, "", listOf(listOf("p", alice.pubkey), listOf("e", note.id)))
+        val receipt = event(
+            LocalSigner(Keys.generate()), Kind.ZAP_RECEIPT, 101, "",
+            listOf(listOf("p", alice.pubkey), listOf("e", note.id), listOf("bolt11", "lnbc10u1xyz"), listOf("description", request.toJson())),
+        )
+        insert(note, receipt)
+        assertEquals(listOf(alice.pubkey), store.unresolvedRecipients(listOf(note.id), now))
+        store.retryProvider(alice.pubkey, now)
+        assertTrue(store.unresolvedRecipients(listOf(note.id), now + 60).isEmpty())
+        assertEquals(listOf(alice.pubkey), store.unresolvedRecipients(listOf(note.id), now + 3700))
+        // A key already known survives a failed check.
+        store.setProvider(alice.pubkey, receipt.pubkey, now)
+        store.retryProvider(alice.pubkey, now)
+        assertEquals(1_000_000L, store.stats(listOf(note.id), null).getValue(note.id).zapMsats)
+    }
 }

@@ -303,6 +303,7 @@ class Core(
             scope.launch {
                 delay(OUTBOX_SETTLE_MS)
                 sendWaiting()
+                catchUp()
             }
         }
 
@@ -663,21 +664,34 @@ class Core(
         synchronized(wanted) {
             wanted += pubkey
             if (profileJob?.isActive == true) return
+            // Goes on until nobody is left: a card asks once, so anyone added meanwhile would be forgotten.
             profileJob = scope.launch {
-                delay(200)
-                val batch = synchronized(wanted) { wanted.toList().also { wanted.clear() } }
-                val cached = store.latestOfKind(batch, Kind.METADATA)
-                cached.forEach { publishProfile(parseProfile(it)) }
-                val missing = batch - cached.map { it.pubkey }.toSet()
-                missing.chunked(200).forEach { chunk ->
-                    pool.query(
-                        (lookupRelays() + DEFAULT_RELAYS).toSet(),
-                        listOf(Filter(authors = chunk, kinds = listOf(Kind.METADATA, Kind.RELAYS))),
-                        onEvent = ::ingest,
-                    )
+                while (true) {
+                    delay(200)
+                    val batch = synchronized(wanted) {
+                        if (wanted.isEmpty()) {
+                            profileJob = null
+                            return@launch
+                        }
+                        wanted.toList().also { wanted.clear() }
+                    }
+                    val cached = store.latestOfKind(batch, Kind.METADATA)
+                    cached.forEach { publishProfile(parseProfile(it)) }
+                    val missing = batch - cached.map { it.pubkey }.toSet()
+                    // On its own, so a slow relay doesn't hold up names already stored.
+                    if (missing.isNotEmpty()) launch { fetchProfiles(missing) }
                 }
             }
         }
+    }
+
+    /** Asks the lookup relays for people's profiles and relay lists. */
+    private suspend fun fetchProfiles(pubkeys: List<String>) = pubkeys.chunked(200).forEach { chunk ->
+        pool.query(
+            (lookupRelays() + DEFAULT_RELAYS).toSet(),
+            listOf(Filter(authors = chunk, kinds = listOf(Kind.METADATA, Kind.RELAYS))),
+            onEvent = ::ingest,
+        )
     }
 
     /** A person's relay list, from memory or the database. */
@@ -725,29 +739,42 @@ class Core(
         synchronized(wantedStats) {
             wantedStats += id
             if (statsJob?.isActive == true) return
+            // Goes on until none are left, as with profiles.
             statsJob = scope.launch {
-                delay(600)
-                val ids = synchronized(wantedStats) { wantedStats.toList().also { wantedStats.clear() } }
-                refreshStats(ids)
-                val now = nowSeconds()
-                val stale = synchronized(statsFetched) {
-                    ids.filter { now - (statsFetched[it] ?: 0) > 300 }.also { list -> list.forEach { statsFetched[it] = now } }
-                }
-                stale.chunked(60).forEach { chunk ->
-                    pool.query(
-                        readRelays().take(2).toSet() + DEFAULT_RELAYS,
-                        listOf(
-                            Filter(kinds = STAT_KINDS, tags = mapOf("e" to chunk), limit = 600),
-                            Filter(kinds = listOf(Kind.NOTE), tags = mapOf("q" to chunk), limit = 100),
-                        ),
-                        onEvent = ::ingest,
-                    )
-                    delay(120)
-                    resolveProviders(chunk)
-                    refreshStats(chunk)
+                while (true) {
+                    delay(600)
+                    val ids = synchronized(wantedStats) {
+                        if (wantedStats.isEmpty()) {
+                            statsJob = null
+                            return@launch
+                        }
+                        wantedStats.toList().also { wantedStats.clear() }
+                    }
+                    refreshStats(ids)
+                    val now = nowSeconds()
+                    val stale = synchronized(statsFetched) {
+                        ids.filter { now - (statsFetched[it] ?: 0) > 300 }.also { list -> list.forEach { statsFetched[it] = now } }
+                    }
+                    if (stale.isNotEmpty()) launch { fetchStats(stale) }
                 }
             }
         }
+    }
+
+    /** Asks relays for the replies, reactions, boosts and zaps on these posts, then counts again. */
+    private suspend fun fetchStats(ids: List<String>) = ids.chunked(60).forEach { chunk ->
+        pool.query(
+            readRelays().take(2).toSet() + DEFAULT_RELAYS,
+            listOf(
+                Filter(kinds = STAT_KINDS, tags = mapOf("e" to chunk), limit = 600),
+                Filter(kinds = listOf(Kind.NOTE), tags = mapOf("q" to chunk), limit = 100),
+            ),
+            onEvent = ::ingest,
+        )
+        delay(120)
+        refreshStats(chunk)
+        resolveProviders(chunk)
+        refreshStats(chunk)
     }
 
     /** Reloads like, reply, boost and zap counts for these posts from the database. */
@@ -767,8 +794,10 @@ class Core(
             if (profile == null) {
                 wantProfile(pubkey)
             } else {
-                val info = runCatching { lnurlInfo(profile) }.getOrNull()
-                store.setProvider(pubkey, info?.nostrPubkey, now)
+                runCatching { lnurlInfo(profile) }
+                    .onSuccess { store.setProvider(pubkey, it?.nostrPubkey, now) }
+                    // Not reached says nothing about their zaps, so it's tried again within the hour.
+                    .onFailure { store.retryProvider(pubkey, now) }
             }
         }
     }
@@ -1028,6 +1057,7 @@ class Core(
         if (accounts?.list?.value?.none { it.id != accountId && it.pubkey != null } != false) Notifier.clear(context)
         signer.value = null
         sessionLoaded.value = false
+        ownListsAt = 0L
         bookmarks.value = emptySet()
         trustedSet.value = emptySet()
         follows.value = emptySet()
@@ -1046,25 +1076,85 @@ class Core(
         }
     }
 
+    /**
+     * Fetches the account's own lists, settings and unfinished note, which another device may have
+     * changed. False if no relay answered.
+     */
+    private suspend fun fetchOwnLists(pubkey: String): Boolean {
+        // Zino's settings go in the same request, by their `d` tag, not every app's data (NIP-78).
+        val own = Filter(authors = listOf(pubkey), kinds = OWN_LISTS)
+        val settings = Filter(authors = listOf(pubkey), kinds = listOf(Kind.APP_DATA), tags = mapOf("d" to listOf(SETTINGS_D)))
+        val draft = Filter(authors = listOf(pubkey), kinds = listOf(Kind.DRAFT), tags = mapOf("d" to listOf(NOTE_DRAFT_D)))
+        val sets = Filter(authors = listOf(pubkey), kinds = listOf(Kind.FOLLOW_SET, Kind.INTEREST_SET))
+        val asked = (lookupRelays() + DEFAULT_RELAYS).toSet() + writeRelays()
+        var answered = pool.query(asked, listOf(own, settings, draft, sets), onEvent = ::ingest).isNotEmpty()
+        delay(300)
+        // The relay list usually arrives in that first round. Lists kept only on the
+        // account's own relays can only be found by asking those relays too (NIP-65).
+        val mine = writeRelays() + readRelays() - asked
+        if (mine.isNotEmpty()) {
+            answered = pool.query(mine, listOf(own, settings, draft, sets), onEvent = ::ingest).isNotEmpty() || answered
+            delay(300)
+        }
+        if (answered) ownListsAt = nowSeconds()
+        return answered
+    }
+
+    /** When the account's own lists were last fetched, or 0 if they weren't since Zino started. */
+    @Volatile private var ownListsAt = 0L
+    private val catchingUp = java.util.concurrent.atomic.AtomicBoolean()
+
+    /**
+     * Fetches your own lists again when it's been a while, as Zino can stay in memory for days while
+     * you use another device, or when the first try had no connection: Android may start Zino in the
+     * background, where it opens none. If your relays changed, everything listens on the new ones.
+     */
+    private fun catchUp() {
+        val pubkey = me ?: return
+        if (!sessionLoaded.value || !pool.isVisible || nowSeconds() - ownListsAt < OWN_LISTS_EVERY_S) return
+        if (!catchingUp.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                val before = myRelays.value to dmRelays.value
+                if (!fetchOwnLists(pubkey)) return@launch
+                if (before != (myRelays.value to dmRelays.value)) {
+                    startSession()
+                    return@launch
+                }
+                fetchFollowedLists()
+                if (prefs.getBoolean("settings_unsent", false)) settingsChanged()
+                refreshTrustedNetwork()
+            } finally {
+                catchingUp.set(false)
+            }
+        }
+    }
+
+    /** When the app last came to the front with this account, and when its notifications were last up to date (ms). */
+    @Volatile private var resumedAt = 0L
+    @Volatile private var alertsCurrentAt = 0L
+
+    /** The app came to the front with this account. */
+    fun resumed() {
+        resumedAt = System.currentTimeMillis()
+        catchUp()
+    }
+
+    /**
+     * The app went away. Notifications that arrived while it was open were there to see, so the next
+     * background check starts from now, unless no relay got to send any.
+     */
+    fun left() {
+        if (resumedAt > 0 && alertsCurrentAt >= resumedAt && prefs.contains("notify_since")) {
+            prefs.edit().putLong("notify_since", nowSeconds()).apply()
+        }
+    }
+
     /** Long-lived subscriptions of the signed-in user; the pool closes the sockets in the background. */
     private fun startSession() {
         val pubkey = me ?: return
         scope.launch {
-            // Zino's settings go in the same request, by their `d` tag, not every app's data (NIP-78).
-            val own = Filter(authors = listOf(pubkey), kinds = OWN_LISTS)
-            val settings = Filter(authors = listOf(pubkey), kinds = listOf(Kind.APP_DATA), tags = mapOf("d" to listOf(SETTINGS_D)))
-            val draft = Filter(authors = listOf(pubkey), kinds = listOf(Kind.DRAFT), tags = mapOf("d" to listOf(NOTE_DRAFT_D)))
-            val sets = Filter(authors = listOf(pubkey), kinds = listOf(Kind.FOLLOW_SET, Kind.INTEREST_SET))
-            val asked = (lookupRelays() + DEFAULT_RELAYS).toSet() + writeRelays()
-            pool.query(asked, listOf(own, settings, draft, sets), onEvent = ::ingest)
-            delay(300)
-            // The relay list usually arrives in that first round. Lists kept only on the
-            // account's own relays can only be found by asking those relays too (NIP-65).
-            val mine = writeRelays() + readRelays() - asked
-            if (mine.isNotEmpty()) {
-                pool.query(mine, listOf(own, settings, draft, sets), onEvent = ::ingest)
-                delay(300)
-            }
+            fetchOwnLists(pubkey)
             sessionLoaded.value = true
             launch { fetchFollowedLists() }
             if (waiting.value > 0) launch { sendWaiting() }
@@ -1078,6 +1168,8 @@ class Core(
             sessionSubs.clear()
             startAlertSubscription(pubkey)
             startDmSubscription()
+            // Nobody answered, perhaps as Zino was still in the background: once more if it's open now.
+            if (ownListsAt == 0L) catchUp()
         }
     }
 
@@ -1093,11 +1185,12 @@ class Core(
             val filter = Filter(kinds = ALERT_KINDS, tags = mapOf("p" to listOf(pubkey)), since = since)
             val synced = compareAndFetch(relays, filter, store.taggedSince(pubkey, ALERT_KINDS, since), "notifications", ::ingest)
             val tagged = mapOf("p" to listOf(pubkey))
+            val current: (String, Boolean) -> Unit = { _, ok -> if (ok) alertsCurrentAt = System.currentTimeMillis() }
             if (synced.isNotEmpty()) {
-                sessionSubs += pool.subscribe(synced, listOf(Filter(kinds = ALERT_KINDS, tags = tagged, since = nowSeconds() - 60)), onEvent = ::ingest)
+                sessionSubs += pool.subscribe(synced, listOf(Filter(kinds = ALERT_KINDS, tags = tagged, since = nowSeconds() - 60)), onDone = current, onEvent = ::ingest)
             }
             if (synced.size < relays.size) {
-                sessionSubs += pool.subscribe(relays - synced, listOf(Filter(kinds = ALERT_KINDS, tags = tagged, since = since, limit = 200)), onEvent = ::ingest)
+                sessionSubs += pool.subscribe(relays - synced, listOf(Filter(kinds = ALERT_KINDS, tags = tagged, since = since, limit = 200)), onDone = current, onEvent = ::ingest)
             }
         }
     }
@@ -3158,6 +3251,8 @@ class Core(
         private const val MAX_VIDEO_BYTES = 4L * 1024 * 1024 * 1024
         private const val FRAME_CACHE_BYTES = 24L * 1024 * 1024
 
+        /** How old your own lists may get before they're fetched again on coming back. */
+        private const val OWN_LISTS_EVERY_S = 10 * 60L
         /** How long a zap that stopped halfway is picked up where it left off. */
         private const val PARTIAL_ZAP_S = 60 * 60L
         /** How long a failed event is reused for retries; after that a retry is a new post. */

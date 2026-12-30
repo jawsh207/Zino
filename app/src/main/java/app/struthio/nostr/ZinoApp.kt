@@ -49,11 +49,13 @@ class ZinoApp : Application() {
         started++
         core.checkNetwork()
         core.pool.activityStarted()
+        core.resumed()
     }
 
     /** The app went away. */
     fun appStopped() {
         started--
+        core.left()
         core.pool.activityStopped()
     }
 
@@ -63,7 +65,11 @@ class ZinoApp : Application() {
         if (old.accountId == id) return
         accounts.setActive(id)
         val new = open(id)
-        if (started > 0) new.pool.activityStarted()
+        if (started > 0) {
+            old.left()
+            new.pool.activityStarted()
+            new.resumed()
+        }
         state.value = new
         old.close()
         AppLog.add("switched account")

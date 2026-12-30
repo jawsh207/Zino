@@ -653,7 +653,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         readableDatabase.rawQuery(
             """SELECT DISTINCT z.recipient FROM zaps z LEFT JOIN providers p ON p.pubkey=z.recipient
                WHERE z.target IN ($marks) AND (p.pubkey IS NULL OR p.checked_at < ?)""",
-            ids.toTypedArray() + (now - 7 * 86400).toString(),
+            ids.toTypedArray() + (now - PROVIDER_KEEP_S).toString(),
         ).use { while (it.moveToNext()) out += it.getString(0) }
         return out
     }
@@ -663,6 +663,15 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         writableDatabase.execSQL(
             "INSERT OR REPLACE INTO providers(pubkey, nostr_pubkey, checked_at) VALUES(?,?,?)",
             arrayOf(pubkey, nostrPubkey, now),
+        )
+    }
+
+    /** Notes that a lightning address couldn't be asked: what was known stays, and it's asked again in an hour. */
+    fun retryProvider(pubkey: String, now: Long) {
+        writableDatabase.execSQL(
+            """INSERT INTO providers(pubkey, nostr_pubkey, checked_at) VALUES(?, NULL, ?)
+               ON CONFLICT(pubkey) DO UPDATE SET checked_at=excluded.checked_at""",
+            arrayOf<Any>(pubkey, now - PROVIDER_KEEP_S + 3600),
         )
     }
 
@@ -1007,6 +1016,8 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
     }
 
     private companion object {
+        /** How long a lightning address's zap key is trusted before it's asked for again. */
+        const val PROVIDER_KEEP_S = 7 * 86400L
         const val COLUMNS = "id, pubkey, created_at, kind, tags, content, sig"
         /** Kinds shown as posts in feeds: notes, boosts, pictures, videos, polls, articles, highlights and voice messages. */
         const val POST_KINDS = "1,6,20,21,22,1068,1222,9802,30023,34235,34236"

@@ -11,12 +11,17 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import app.struthio.nostr.core.Draft
 import app.struthio.nostr.core.Event
+import app.struthio.nostr.core.Hex
+import app.struthio.nostr.core.randomBytes
+import app.struthio.nostr.R
+import app.struthio.nostr.str
 import app.struthio.nostr.core.Signer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.KeyStore
 import java.util.Base64
 import javax.crypto.Cipher
@@ -73,19 +78,47 @@ class SecureStore(context: Context, name: String = "secure") {
 }
 
 /** Reply from the signer app after an activity round trip. */
-class SignerResult(val ok: Boolean, val rejected: Boolean, val result: String?, val event: String?, val packageName: String?)
+class SignerResult(
+    val ok: Boolean,
+    val rejected: Boolean,
+    val result: String?,
+    val event: String?,
+    val packageName: String?,
+    /** The request's id, if the signer app sent it back (NIP-55). */
+    val id: String? = null,
+)
 
-/** The activity plugs in here so that NIP-55 intents can be launched from anywhere. */
+/**
+ * The activity plugs in here so that NIP-55 intents can be launched from anywhere. The request under
+ * way is kept here rather than in the activity: Android may close that while the signer app is open,
+ * and gives the answer to the new one it makes.
+ */
 object SignerBridge {
-    var launch: ((android.content.Intent, CompletableDeferred<SignerResult>) -> Unit)? = null
+    @Volatile var launch: ((android.content.Intent) -> Unit)? = null
     private val mutex = Mutex()
+    @Volatile private var waiting: Pair<String, CompletableDeferred<SignerResult>>? = null
+
+    /** Longer than anyone needs to approve; after that the next request gets its turn. */
+    private const val ANSWER_MS = 180_000L
+
+    /** The signer app answered. An answer to an earlier request, given up on since, is ignored. */
+    fun answer(result: SignerResult) {
+        val (id, reply) = waiting ?: return
+        if (result.id == null || result.id == id) reply.complete(result)
+    }
 
     /** Opens the signer app with a request and waits for its answer. One request at a time. */
     suspend fun request(intent: android.content.Intent): SignerResult = mutex.withLock {
-        val launcher = launch ?: error("open Zino to approve this")
-        val deferred = CompletableDeferred<SignerResult>()
-        withContext(Dispatchers.Main) { launcher(intent, deferred) }
-        deferred.await()
+        val launcher = launch ?: error(str(R.string.open_zino_to_approve_this))
+        val id = Hex.encode(randomBytes(8))
+        val reply = CompletableDeferred<SignerResult>()
+        waiting = id to reply
+        try {
+            withContext(Dispatchers.Main) { launcher(intent.putExtra("id", id)) }
+            withTimeoutOrNull(ANSWER_MS) { reply.await() } ?: error(str(R.string.the_signer_app_did_not_answer))
+        } finally {
+            waiting = null
+        }
     }
 }
 
@@ -131,8 +164,8 @@ class ExternalSigner(
             peer?.let { putExtra("pubkey", it) }
         }
         val reply = SignerBridge.request(intent)
-        if (!reply.ok) error("the signer app failed")
-        if (reply.rejected) error("request rejected in the signer app")
+        if (!reply.ok) error(str(R.string.the_signer_app_failed))
+        if (reply.rejected) error(str(R.string.the_signer_app_refused))
         return reply
     }
 

@@ -49,6 +49,7 @@
     <string name="cancel">Cancel</string>
     <string name="cancel_reply">Cancel reply</string>
     <string name="change_status">Change status</string>
+    <string name="open_zino_to_approve_this">Open Zino to approve this in your signer app.</string>
     <string name="opened_in_your_wallet_app">Opened in your wallet app. Pay there to send the zap.</string>
     <string name="pay_share_x_of_x">Pay share %1$s of %2$s · %3$s</string>
     <string name="replies_to_other_people">Replies to other people</string>
@@ -249,6 +250,9 @@
     <string name="pause_video">Pause video</string>
     <string name="the_payment_did_not_go_through">The payment did not go through.</string>
     <string name="the_payment_may_have_been_sent">Your wallet hasn\'t confirmed this payment. It may have gone through, so check your wallet before paying again.</string>
+    <string name="the_signer_app_did_not_answer">The signer app did not answer.</string>
+    <string name="the_signer_app_failed">The signer app could not do this.</string>
+    <string name="the_signer_app_refused">You turned this down in the signer app.</string>
     <string name="this_list_uses_an_old_format">This list has private entries in an old format, so Zino will not change it. Save it again in an app that uses the new format first.</string>
     <string name="this_zap_is_split">This zap is split between several people, and each share has its own invoice. Pay them one at a time.</string>
     <string name="video_back">Back 10 seconds</string>

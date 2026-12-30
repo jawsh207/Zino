@@ -36,9 +36,12 @@ class Prepared(val bytes: ByteArray, val type: String, val width: Int, val heigh
 /** Blossom uploads (NIP-B7). Photos are re-encoded first, which drops EXIF data such as location. */
 class MediaUploader(private val core: Core, private val context: Context) {
 
-    /** Reads a picked file's bytes. */
+    /**
+     * Reads a picked file's bytes, stopping just past the size limit: a long video read whole wouldn't
+     * fit in memory, and Android would close the app before its size could be refused.
+     */
     private fun read(uri: Uri): ByteArray =
-        context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw UserError(str(R.string.could_not_open_that_file))
+        context.contentResolver.openInputStream(uri)?.use { it.readNBytes(MAX_BYTES + 1) } ?: throw UserError(str(R.string.could_not_open_that_file))
 
     /** Which way up the photo was taken, from its EXIF data. */
     private fun orientation(bytes: ByteArray): Int = runCatching {

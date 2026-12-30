@@ -315,6 +315,15 @@ fun NoteList(
     // Keyed on the whole feed too: when a tab shows few of its notes, each page loaded may still be
     // near the end, and the next one is needed.
     LaunchedEffect(nearEnd, all.size) { if (nearEnd) feed.loadMore() }
+    // The time of a post a little further down, so any a relay left out there are asked for in time.
+    val ahead by remember(notes, tiles) {
+        derivedStateOf {
+            val next = (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) + 8
+            if (gallery) tiles.getOrNull(minOf(next, tiles.lastIndex))?.first()?.first?.createdAt
+            else notes.getOrNull(minOf(next, notes.lastIndex))?.createdAt
+        }
+    }
+    LaunchedEffect(feed, ahead, all.size) { ahead?.let(feed::reached) }
     LaunchedEffect(scrollToTop) {
         scrollToTop?.collect {
             // From far down, jump closer first so the animation stays short.

@@ -20,44 +20,39 @@ import app.struthio.nostr.data.SignerResult
 import app.struthio.nostr.ui.App
 import app.struthio.nostr.ui.ZinoTheme
 import app.struthio.nostr.widget.Widgets
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** The app's only activity. */
 class MainActivity : ComponentActivity() {
     private val app get() = application as ZinoApp
     private val deepLink = MutableStateFlow<String?>(null)
-    private var signerReply: CompletableDeferred<SignerResult>? = null
 
     private val signerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
-        signerReply?.complete(
+        SignerBridge.answer(
             SignerResult(
                 ok = result.resultCode == RESULT_OK,
                 rejected = data?.getBooleanExtra("rejected", false) == true,
                 result = data?.getStringExtra("result"),
                 event = data?.getStringExtra("event"),
                 packageName = data?.getStringExtra("package"),
+                id = data?.getStringExtra("id"),
             ),
         )
-        signerReply = null
     }
+
+    private val openSigner: (Intent) -> Unit = { signerLauncher.launch(it) }
 
     /** Sets up the screen, the signer app bridge and the first link, then shows the app. */
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        SignerBridge.launch = { intent, reply ->
-            signerReply = reply
-            try {
-                signerLauncher.launch(intent)
-            } catch (e: Exception) {
-                signerReply = null
-                reply.completeExceptionally(e)
-            }
+        SignerBridge.launch = openSigner
+        // Only the first time: Android gives a rebuilt activity its old intent, already acted on.
+        if (savedInstanceState == null) {
+            app.openAccountOf(intent)
+            deepLink.value = Shortcuts.linkOf(intent)
         }
-        app.openAccountOf(intent)
-        deepLink.value = Shortcuts.linkOf(intent)
         setContent {
             ZinoTheme {
                 val core by app.current.collectAsState()
@@ -82,6 +77,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         app.openAccountOf(intent)
         deepLink.value = Shortcuts.linkOf(intent)
+    }
+
+    /** This activity is gone, so it can't open the signer app any more. */
+    override fun onDestroy() {
+        super.onDestroy()
+        if (SignerBridge.launch === openSigner) SignerBridge.launch = null
     }
 
     /** The app came to the front: relays may connect. */
