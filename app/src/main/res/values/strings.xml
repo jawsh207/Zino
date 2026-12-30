@@ -56,6 +56,9 @@
     <string name="disconnect_wallet_ask">Disconnect your wallet?</string>
     <string name="disconnect_wallet_explained">Your money stays in the wallet. To use it here again, you will need its connection link.</string>
     <string name="failed">Failed</string>
+    <string name="gave_up_on_change">Relays didn\'t take a change you made earlier. Please check it and try again.</string>
+    <string name="gave_up_on_message">A private message you sent earlier couldn\'t be delivered.</string>
+    <string name="gave_up_on_post">A post you made earlier couldn\'t be sent. Its text is back where you wrote it.</string>
     <string name="hidden_by_your_mutes">Hidden by your mutes</string>
     <string name="link_to_a_note">note</string>
     <string name="link_to_a_post">post</string>

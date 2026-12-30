@@ -398,6 +398,27 @@ class RelayPool(
         return answer.await()
     }
 
+    /** How many are waiting for something that takes a trip out of the app. */
+    private val held = AtomicInteger()
+
+    /** Counts the times the app came to the screen. */
+    @Volatile
+    var visits = 0
+        private set
+
+    /**
+     * Keeps the connections open while [block] runs, even once the app is left: approving something
+     * in a signer, or on its web page, can take longer than the usual grace period.
+     */
+    suspend fun <T> stayOpen(block: suspend () -> T): T {
+        held.incrementAndGet()
+        try {
+            return block()
+        } finally {
+            held.decrementAndGet()
+        }
+    }
+
     /**
      * Leaving the screen closes the sockets after a short grace period, because a trip to a signer
      * app or the photo picker also stops the activity and must not drop what is loading.
@@ -410,6 +431,7 @@ class RelayPool(
         pauseJob?.cancel()
         pauseJob = scope.launch {
             delay(PAUSE_GRACE_MS)
+            while (held.get() > 0) delay(HELD_CHECK_MS)
             if (visible.get() > 0) return@launch
             foreground = false
             relays.values.forEach { it.disconnect() }
@@ -421,7 +443,10 @@ class RelayPool(
      * used for background checks passes [log] false, so the log doesn't say the app was opened.
      */
     fun activityStarted(log: Boolean = true) {
-        if (visible.incrementAndGet() == 1 && log) AppLog.add("app opened")
+        if (visible.incrementAndGet() == 1) {
+            visits++
+            if (log) AppLog.add("app opened")
+        }
         leaving = false
         pauseJob?.cancel()
         foreground = true
@@ -1181,6 +1206,7 @@ class RelayPool(
     private companion object {
         const val IDLE_CLOSE_MS = 45_000L
         const val PAUSE_GRACE_MS = 20_000L
+        const val HELD_CHECK_MS = 1_000L
         const val MAX_BACKOFF_S = 300L
 
         /** Failed connections in a row after which a relay is left alone for a while. */

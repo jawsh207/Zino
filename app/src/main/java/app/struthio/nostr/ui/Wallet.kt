@@ -244,6 +244,7 @@ private fun ConnectWallet() {
                 { uri = it },
                 label = { Text("nostr+walletconnect://…") },
                 singleLine = true,
+                keyboardOptions = SECRET_KEYBOARD,
                 trailingIcon = { ScanButton { uri = it } },
                 modifier = Modifier.fillMaxWidth(),
             )

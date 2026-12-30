@@ -6,6 +6,9 @@
  */
 package app.struthio.nostr.ui
 
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.Lifecycle
 import app.struthio.nostr.str
 import app.struthio.nostr.R
 import app.struthio.nostr.Shortcuts
@@ -225,6 +228,18 @@ fun App(core: Core, deepLink: MutableStateFlow<String?>) {
 
     // News from behind the screens, like posts kept until there's a connection, or sent at last.
     LaunchedEffect(core) { core.notices.collect { nav.say(it) } }
+    // This can happen in the background, so it's kept until Zino is on screen to say it.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(core, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            core.gaveUp.collect { news ->
+                if (news != null) {
+                    nav.say(news)
+                    core.gaveUpSeen()
+                }
+            }
+        }
+    }
 
     CompositionLocalProvider(LocalCore provides core, LocalNav provides nav) {
         if (signer == null) {

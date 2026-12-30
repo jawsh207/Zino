@@ -264,6 +264,12 @@ class Core(
     /** How many signed events are waiting for a connection to be sent. */
     val waiting = MutableStateFlow(0)
 
+    /** Events being sent this moment. They're in the outbox too, but aren't to be sent from there meanwhile. */
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+
+    /** What to say about something sent earlier that never went out, until it's been shown. */
+    val gaveUp = MutableStateFlow<String?>(prefs.getString(GAVE_UP, null))
+
     /** Short messages for whatever screen is open, like news that waiting posts were sent. */
     val notices = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
@@ -361,6 +367,9 @@ class Core(
             prefs.edit().putBoolean(key, true).apply()
         }
         restoreHeld()
+        // Once, marking all as read could go by a date someone made up, years ahead, and nothing new
+        // would have shown until then.
+        if (prefs.getLong("alerts_read", 0L) > nowSeconds()) prefs.edit().putLong("alerts_read", nowSeconds()).apply()
         scope.launch { ingestLoop() }
         // Muting or unmuting changes which replies are shown, so the counts on screen follow.
         scope.launch {
@@ -1121,6 +1130,7 @@ class Core(
      */
     suspend fun requestVanish(reason: String): Int = withContext(Dispatchers.IO) {
         val active = signer.value ?: throw UserError(str(R.string.sign_in_first))
+        refusePrivateKey(listOf(reason))
         val event = active.sign(Draft(author(), nowSeconds(), Kind.VANISH, listOf(listOf("relay", "ALL_RELAYS")), reason.trim()))
         val relays = LinkedHashSet<String>()
         relays += writeRelays()
@@ -1447,9 +1457,6 @@ class Core(
         if (texts.any(::holdsPrivateKey)) throw UserError(str(R.string.that_has_a_private_key_in_it))
     }
 
-    /** Events being sent this moment. They're in the outbox too, but aren't to be sent from there meanwhile. */
-    private val inFlight = ConcurrentHashMap.newKeySet<String>()
-
     /** Puts an event that's about to be sent in the outbox, in case it's cut off. */
     private fun hold(event: Event, relays: Set<String>) {
         inFlight += event.id
@@ -1485,14 +1492,16 @@ class Core(
      * Tries again to send everything waiting, through [via]. When an event still can't go and no
      * relay is connected, the phone is likely still offline, so it stops there. When others are
      * connected, only that event's relays are down, so it waits and the rest go ahead. Events
-     * relays refuse outright are dropped, and so is anything still unsent after a few days. A reply
+     * relays refuse outright are given up on, and so is anything still unsent after a few days. A reply
      * that goes out then also goes to the inboxes of the people it tags, as it would have right away.
      */
     suspend fun sendWaiting(via: RelayPool = pool) {
         if (!sendingWaiting.tryLock()) return
         try {
-            val stale = store.dropOutgoingBefore(nowSeconds() - OUTBOX_KEEP_S)
-            if (stale > 0) AppLog.add("gave up on $stale events that could not be sent")
+            val tooOld = nowSeconds() - OUTBOX_KEEP_S
+            store.outgoingBefore(tooOld).forEach { giveUp(it, "too old") }
+            // Any that can't even be read.
+            store.dropOutgoingBefore(tooOld)
             var sent = 0
             coroutineScope {
                 for ((event, relays) in store.outgoing()) {
@@ -1503,8 +1512,7 @@ class Core(
                         if (via.anyLive) continue else break
                     }
                     if (!result.ok) {
-                        AppLog.add("dropped waiting kind ${event.kind}: ${result.message}")
-                        store.removeOutgoing(event.id)
+                        giveUp(event, result.message)
                         continue
                     }
                     sent++
@@ -1527,6 +1535,45 @@ class Core(
         } finally {
             sendingWaiting.unlock()
         }
+    }
+
+    /** The news in [gaveUp] was shown. */
+    fun gaveUpSeen() {
+        prefs.edit().remove(GAVE_UP).apply()
+        gaveUp.value = null
+    }
+
+    /**
+     * Gives up on an event that waited to be sent. It showed as sent all along, so it's taken back out
+     * of the app, its text goes back where it was written, and the news is kept until Zino is open.
+     */
+    internal fun giveUp(event: Event, why: String) {
+        store.removeOutgoing(event.id)
+        AppLog.add("gave up on waiting kind ${event.kind}: $why")
+        val news = when {
+            event.kind == Kind.GIFT_WRAP -> {
+                // Your own copy of a message, for your other devices: the message itself went out.
+                if (event.tags.value("p") == me) return
+                R.string.gave_up_on_message
+            }
+            // The older version is gone from here, so the new one stays: without a list, nothing could be added to it.
+            Kind.isReplaceable(event.kind) || Kind.isAddressable(event.kind) -> R.string.gave_up_on_change
+            else -> {
+                store.forget(event.id)
+                main.post { deleted[event.id] = true }
+                refreshStats(event.tags.values("e").filter(Hex::isKey).distinct())
+                changes.tryEmit(Unit)
+                if (event.kind == Kind.NOTE || event.kind == Kind.COMMENT || event.kind == Kind.POLL) {
+                    putBack(threadRef(event).parent?.let { "reply:$it" } ?: NEW_NOTE, event.content)
+                    R.string.gave_up_on_post
+                } else {
+                    R.string.gave_up_on_change
+                }
+            }
+        }
+        val text = str(news)
+        prefs.edit().putString(GAVE_UP, text).apply()
+        gaveUp.value = text
     }
 
     /** Signed events no relay confirmed, by what they say, so a retry reuses them. */
@@ -2998,13 +3045,17 @@ class Core(
             if (!key.startsWith(HELD)) continue
             val where = key.removePrefix(HELD)
             val text = value as? String ?: continue
-            val now = if (where == NEW_NOTE) noteDraft() else unsentText(where)
-            if (text !in now) {
-                val both = listOf(text, now).filter { it.isNotBlank() }.joinToString("\n\n")
-                if (where == NEW_NOTE) keepNoteDraft(both) else keepUnsent(where, both)
-            }
+            putBack(where, text)
             prefs.edit().remove(key).apply()
         }
+    }
+
+    /** Puts text back where it was written, before anything there now, unless it's there already. */
+    private fun putBack(where: String, text: String) {
+        val now = if (where == NEW_NOTE) noteDraft() else unsentText(where)
+        if (text in now) return
+        val both = listOf(text, now).filter { it.isNotBlank() }.joinToString("\n\n")
+        if (where == NEW_NOTE) keepNoteDraft(both) else keepUnsent(where, both)
     }
 
     // Drafts on every device (NIP-37)
@@ -3492,9 +3543,12 @@ class Core(
     /** Marks every notification as read. */
     fun readAllAlerts(me: String) {
         scope.launch {
-            val newest = store.alerts(me, muted.value, 1).firstOrNull()?.event?.createdAt ?: 0L
-            prefs.edit().putLong("alerts_read", maxOf(nowSeconds(), newest)).apply()
+            // Never past now, or what arrives until then would count as read already.
+            val now = nowSeconds()
+            prefs.edit().putLong("alerts_read", now).apply()
             store.clearReads(rooms = false)
+            // From someone whose clock is a little ahead.
+            store.alerts(me, muted.value, 50, unreadSince = now).forEach { store.markRead(it.event.id, now) }
             changes.tryEmit(Unit)
         }
     }
@@ -3620,6 +3674,8 @@ class Core(
         private const val PRIVATE_MUTES = "private_mutes"
         /** Saved settings that start with this hold text not sent yet, by where it was being written. */
         private const val UNSENT = "unsent_"
+        /** Saved setting: news of something that couldn't be sent, not shown yet. */
+        private const val GAVE_UP = "gave_up"
         /** Saved settings that start with this hold text that's being sent, by where it was written. */
         private const val HELD = "held_"
         /** Where a new note is written, for [holdText]. */

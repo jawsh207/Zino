@@ -4,6 +4,8 @@
  */
 package app.struthio.nostr.ui
 
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
@@ -100,6 +102,9 @@ val LocalNav = staticCompositionLocalOf<Nav> { error("no nav") }
 
 /** Side margin of every page, shared by search bars, cards and lists, as in Dialtone. */
 val PageGutter = 16.dp
+
+/** For typing a key, password or secret link: the keyboard neither learns nor suggests what's typed. */
+internal val SECRET_KEYBOARD = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password)
 
 /**
  * A screen's value that follows the cache. It's read again as soon as something changes, then at most

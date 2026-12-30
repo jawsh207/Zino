@@ -370,4 +370,36 @@ class CoreTest {
         assertThrows(UserError::class.java) { runBlocking { core.createAccount(Nip19.nsec(Keys.generate())) } }
         assertNull(core.signer.value)
     }
+
+    @Test
+    fun aPostGivenUpOnComesBackAsText() = runBlocking {
+        core.signer.value = alice
+        val post = core.postNote("never sent")
+        val under = bob.signNow(Draft(bob.pubkey, nowSeconds(), Kind.NOTE, emptyList(), "hello"))
+        val answer = core.reply(under, "nor this")
+        delay(500)
+        assertNotNull(core.store.event(post.id))
+        core.giveUp(post, "blocked: no")
+        core.giveUp(answer, "blocked: no")
+        assertNull(core.store.event(post.id))
+        assertEquals(0, core.store.outgoingCount())
+        assertEquals("never sent", core.noteDraft())
+        assertEquals("nor this", core.unsentText("reply:${under.id}"))
+        assertNotNull(core.gaveUp.value)
+        core.gaveUpSeen()
+        assertNull(core.gaveUp.value)
+    }
+
+    @Test
+    fun markingAllReadNeverReachesPastNow() = runBlocking {
+        core.prefs.edit().putLong("alerts_read", nowSeconds() + 86400 * 365).apply()
+        val next = Core(RuntimeEnvironment.getApplication(), "coretest")
+        assertTrue(next.prefs.getLong("alerts_read", 0) <= nowSeconds())
+        val note = bob.signNow(Draft(bob.pubkey, nowSeconds() + 86400, Kind.NOTE, listOf(listOf("p", alice.pubkey)), "from tomorrow"))
+        next.store.insert(listOf(note to "wss://relay.example"))
+        next.readAllAlerts(alice.pubkey)
+        delay(500)
+        assertTrue(next.prefs.getLong("alerts_read", 0) <= nowSeconds())
+        next.close()
+    }
 }

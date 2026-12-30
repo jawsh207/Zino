@@ -101,6 +101,9 @@ class RemoteSigner(
         @Volatile private var relays = relays
         private var listener: Subscription? = null
 
+        /** Requests whose approval page was opened already; one asked again needn't open it twice. */
+        private val shown = ConcurrentHashMap.newKeySet<String>()
+
         init {
             listen()
         }
@@ -118,7 +121,7 @@ class RemoteSigner(
                 // to the same request comes later, so the request keeps waiting.
                 if (reply.optString("result") == "auth_url" && reply.has("error")) {
                     AppLog.add("remote signer asked for approval on a web page")
-                    onAuthUrl(reply.optString("error"))
+                    if (shown.add(id)) onAuthUrl(reply.optString("error"))
                     return@subscribe
                 }
                 waiting.remove(id)?.complete(reply)
@@ -137,26 +140,44 @@ class RemoteSigner(
          * Sends one request to the signer and waits for its answer, failing at once if the app
          * isn't open.
          */
-        suspend fun request(method: String, params: List<String>, timeoutMs: Long = REQUEST_MS): String {
+        suspend fun request(method: String, params: List<String>, timeoutMs: Long = REQUEST_MS): String = pool.stayOpen {
             // In the background Zino has no connections, so the signer can't be reached; say so now
             // rather than after a long wait.
             if (!pool.inForeground) throw UserError(str(R.string.open_zino_to_use_your_remote))
             val id = Hex.encode(ByteArray(8).also { random.nextBytes(it) })
             val body = JSONObject().put("id", id).put("method", method).put("params", JSONArray(params))
-            val draft = Draft(client.pubkey, nowSeconds(), Kind.NOSTR_CONNECT, listOf(listOf("p", remote)), Nip44.encrypt(body.toString(), conversation))
+            val send = suspend {
+                val content = Nip44.encrypt(body.toString(), conversation)
+                pool.publishFirst(client.signNow(Draft(client.pubkey, nowSeconds(), Kind.NOSTR_CONNECT, listOf(listOf("p", remote)), content)), relays.toSet())
+            }
             val answer = CompletableDeferred<JSONObject>()
             waiting[id] = answer
             try {
-                val sent = pool.publishFirst(client.signNow(draft), relays.toSet())
+                val sent = send()
                 if (!sent.ok) throw UserError(str(R.string.couldn_t_reach_your_remote_signer))
                 // Long enough to approve on a web page, when the signer asks for that first.
-                val reply = withTimeoutOrNull(timeoutMs) { answer.await() }
+                val reply = withTimeoutOrNull(timeoutMs) { awaitAnswer(answer, send) }
                     ?: throw UserError(str(R.string.your_remote_signer_didn_t_answer))
                 // Some signers always send the field, as null when all went well.
                 reply.optString("error").takeIf { !reply.isNull("error") && it.isNotBlank() }?.let { throw UserError(str(R.string.remote_signer_x, it)) }
-                return reply.optString("result")
+                reply.optString("result")
             } finally {
                 waiting.remove(id)
+            }
+        }
+
+        /**
+         * Waits for the answer to a request. Relays don't keep these, so one that came while Android had
+         * the app cut off is lost: back in the app without it, the same request is asked once more.
+         */
+        private suspend fun awaitAnswer(answer: CompletableDeferred<JSONObject>, ask: suspend () -> Any): JSONObject {
+            var visit = pool.visits
+            while (true) {
+                withTimeoutOrNull(VISIT_CHECK_MS) { answer.await() }?.let { return it }
+                if (pool.visits == visit) continue
+                visit = pool.visits
+                withTimeoutOrNull(ANSWER_LATE_MS) { answer.await() }?.let { return it }
+                ask()
             }
         }
 
@@ -175,6 +196,10 @@ class RemoteSigner(
 
     companion object {
         const val REQUEST_MS = 120_000L
+        private const val VISIT_CHECK_MS = 1_000L
+
+        /** How long an answer may still be on its way once the app is back. */
+        private const val ANSWER_LATE_MS = 3_000L
         private val random = SecureRandom()
 
         /** What Zino asks the signer to allow, so it needn't ask about each kind separately. */
@@ -239,7 +264,7 @@ class RemoteSigner(
                 if (reply.optString("result") == secret) found.complete(event.pubkey)
             }
             return try {
-                withTimeoutOrNull(timeoutMs) { found.await() }
+                pool.stayOpen { withTimeoutOrNull(timeoutMs) { found.await() } }
             } finally {
                 pool.close(sub)
             }

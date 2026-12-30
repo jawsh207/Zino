@@ -505,14 +505,17 @@ fun EditProfileScreen() {
         }
         return
     }
-    var name by remember { mutableStateOf(current.optString("name")) }
-    var displayName by remember { mutableStateOf(current.optString("display_name")) }
-    var about by remember { mutableStateOf(current.optString("about")) }
-    var picture by remember { mutableStateOf(current.optString("picture")) }
-    var banner by remember { mutableStateOf(current.optString("banner")) }
-    var website by remember { mutableStateOf(current.optString("website")) }
-    var nip05 by remember { mutableStateOf(current.optString("nip05")) }
-    var lud16 by remember { mutableStateOf(current.optString("lud16")) }
+
+    /** A field of the profile as it is now. Some apps write null for an empty one, which would read "null". */
+    fun field(name: String) = if (current.isNull(name)) "" else current.optString(name)
+    var name by remember { mutableStateOf(field("name")) }
+    var displayName by remember { mutableStateOf(field("display_name")) }
+    var about by remember { mutableStateOf(field("about")) }
+    var picture by remember { mutableStateOf(field("picture")) }
+    var banner by remember { mutableStateOf(field("banner")) }
+    var website by remember { mutableStateOf(field("website")) }
+    var nip05 by remember { mutableStateOf(field("nip05")) }
+    var lud16 by remember { mutableStateOf(field("lud16")) }
     var saving by remember { mutableStateOf(false) }
     // NIP-38 status, NIP-39 linked accounts and NIP-A3 payment addresses live in their own events, loaded from the network.
     val loadedStatus by produceState<String?>(null) { value = core.statusesOf(me).firstOrNull { !it.music }?.text.orEmpty() }
@@ -594,7 +597,7 @@ fun EditProfileScreen() {
                                     mapOf(
                                         "name" to name, "display_name" to displayName, "about" to about,
                                         "picture" to picture, "banner" to banner, "website" to website, "nip05" to nip05, "lud16" to lud16,
-                                    ).filter { (field, value) -> value.trim() != current.optString(field).trim() },
+                                    ).filter { (key, value) -> value.trim() != field(key).trim() },
                                 )
                                 if (loadedStatus != null && status.trim() != loadedStatus) core.setStatus(status)
                                 val linked = loadedIdentities.orEmpty()
@@ -790,8 +793,8 @@ private fun KeyBackupDialog(onClose: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (sealed == null) {
                     Text(str(R.string.choose_a_strong_password_nobody_can), style = MaterialTheme.typography.bodyMedium)
-                    OutlinedTextField(password, { password = it }, label = { Text(str(R.string.password)) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                    OutlinedTextField(repeat, { repeat = it }, label = { Text(str(R.string.repeat_password)) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(password, { password = it }, label = { Text(str(R.string.password)) }, singleLine = true, keyboardOptions = SECRET_KEYBOARD, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(repeat, { repeat = it }, label = { Text(str(R.string.repeat_password)) }, singleLine = true, keyboardOptions = SECRET_KEYBOARD, visualTransformation = PasswordVisualTransformation())
                     if (password.isNotEmpty() && password.length < 12) Text(str(R.string.use_at_least_12_characters), style = MaterialTheme.typography.bodySmall)
                 } else {
                     Text(str(R.string.keep_this_somewhere_safe_don_t), style = MaterialTheme.typography.bodyMedium)
@@ -878,7 +881,7 @@ fun Onboarding(modifier: Modifier = Modifier) {
             Button({ run { core.createAccount(name.trim()) } }, enabled = name.isNotBlank() && !busy) { Text(str(R.string.create_account)) }
         }
         Section(str(R.string.already_have_a_key)) {
-            OutlinedTextField(key, { key = it }, label = { Text(str(R.string.nsec_ncryptsec_or_npub_to_browse)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(key, { key = it }, label = { Text(str(R.string.nsec_ncryptsec_or_npub_to_browse)) }, singleLine = true, keyboardOptions = SECRET_KEYBOARD, modifier = Modifier.fillMaxWidth())
             val encrypted = key.trim().startsWith("ncryptsec1")
             if (encrypted) {
                 OutlinedTextField(
@@ -886,6 +889,7 @@ fun Onboarding(modifier: Modifier = Modifier) {
                     { password = it },
                     label = { Text(str(R.string.backup_password)) },
                     singleLine = true,
+                    keyboardOptions = SECRET_KEYBOARD,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -956,7 +960,7 @@ private fun RemoteSignInSheet(onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            OutlinedTextField(link, { link = it }, label = { Text(str(R.string.bunker_link)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(link, { link = it }, label = { Text(str(R.string.bunker_link)) }, singleLine = true, keyboardOptions = SECRET_KEYBOARD, modifier = Modifier.fillMaxWidth())
             Button(
                 {
                     connecting = true

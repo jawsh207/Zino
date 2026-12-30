@@ -6,6 +6,7 @@
  */
 package app.struthio.nostr.data
 
+import app.struthio.nostr.core.nowSeconds
 import app.struthio.nostr.R
 import app.struthio.nostr.str
 import android.content.ContentValues
@@ -730,7 +731,8 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
     /**
      * Your notifications, newest first, leaving out muted people. With [unreadSince], only those from
      * after it that haven't been opened. What they're about is looked up for all of them at once, as
-     * this runs whenever something is stored.
+     * this runs whenever something is stored. Anything dated in the future is left out until then:
+     * anyone can write any date, and it would sit above everything real for as long as it said.
      */
     fun alerts(me: String, muted: Set<String>, limit: Int, unreadSince: Long? = null): List<Alert> {
         // Written into the query, as it can hold more people than a query takes arguments. Only keys get in.
@@ -738,7 +740,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         val unread = if (unreadSince == null) "" else " AND created_at > $unreadSince AND id NOT IN (SELECT key FROM reads)"
         val found = events(
             """SELECT $COLUMNS FROM events WHERE id IN (SELECT id FROM refs WHERE name='p' AND value=?)
-               AND pubkey != ?$unmuted$unread ORDER BY created_at DESC LIMIT ?""",
+               AND pubkey != ? AND created_at <= ${nowSeconds() + AHEAD_S}$unmuted$unread ORDER BY created_at DESC LIMIT ?""",
             arrayOf(me, me, limit.toString()),
         )
         if (found.isEmpty()) return emptyList()
@@ -965,12 +967,17 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         return out
     }
 
-    /** People whose stored profile matches the search. */
+    /**
+     * People whose stored profile matches the search: those you follow first, then those whose name
+     * starts with it, as a common word is in the profiles of many strangers.
+     */
     fun searchProfiles(query: String, limit: Int): List<Event> {
-        val like = "%" + query.replace("%", "").replace("_", "") + "%"
+        val text = query.replace("%", "").replace("_", "")
         return events(
-            "SELECT $COLUMNS FROM events WHERE kind=0 AND content LIKE ? ORDER BY created_at DESC LIMIT ?",
-            arrayOf(like, limit.toString()),
+            """SELECT $COLUMNS FROM events WHERE kind=0 AND content LIKE ?
+               ORDER BY pubkey IN (SELECT pubkey FROM follows) DESC, (content LIKE ? OR content LIKE ?) DESC, created_at DESC LIMIT ?""",
+            // "name" and "display_name", with or without a space after the colon.
+            arrayOf("%$text%", "%name\":\"$text%", "%name\": \"$text%", limit.toString()),
         )
     }
 
@@ -1004,6 +1011,29 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
     /** Takes an event out of the outbox, once sent. */
     fun removeOutgoing(id: String) {
         writableDatabase.delete("outbox", "id=?", arrayOf(id))
+    }
+
+    /** Events waiting since before [time]. */
+    fun outgoingBefore(time: Long): List<Event> {
+        val out = ArrayList<Event>()
+        readableDatabase.rawQuery("SELECT json FROM outbox WHERE added_at < ?", arrayOf(time.toString())).use {
+            while (it.moveToNext()) Event.parse(it.getString(0))?.let(out::add)
+        }
+        return out
+    }
+
+    /** Takes an event out of the cache, as if it had never come. */
+    fun forget(id: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL("DELETE FROM notes_fts WHERE docid IN (SELECT rowid FROM events WHERE kind=1 AND id=?)", arrayOf(id))
+            db.delete("refs", "id=?", arrayOf(id))
+            db.delete("events", "id=?", arrayOf(id))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     /** Gives up on events waiting since before [time]; returns how many were dropped. */
@@ -1113,6 +1143,8 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         const val MAX_ROW = 1_900_000
 
         /** How long a lightning address's zap key is trusted before it's asked for again. */
+        /** How far ahead of this phone's clock a notification may be dated, as clocks differ. */
+        const val AHEAD_S = 15 * 60L
         const val PROVIDER_KEEP_S = 7 * 86400L
         const val COLUMNS = "id, pubkey, created_at, kind, tags, content, sig"
         /** Kinds shown as posts in feeds: notes, boosts, pictures, videos, polls, articles, highlights and voice messages. */

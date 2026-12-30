@@ -1,5 +1,6 @@
 package app.struthio.nostr.data
 
+import app.struthio.nostr.core.nowSeconds
 import org.robolectric.RuntimeEnvironment
 import app.struthio.nostr.R
 import app.struthio.nostr.str
@@ -487,5 +488,23 @@ class StoreTest {
         assertEquals(str(R.string.sensitive_content), covered.detail)
         assertEquals(str(R.string.sensitive_content), covered.about)
         assertEquals("their secret", Alert(reply(emptyList()), bob.pubkey, 0, "", alice.pubkey).detail)
+    }
+
+    @Test
+    fun aNotificationFromTheFutureIsNotShown() {
+        val tag = listOf(listOf("p", alice.pubkey))
+        val now = nowSeconds()
+        val real = event(bob, Kind.NOTE, now - 10, "hi", tag)
+        insert(real, event(bob, Kind.NOTE, now + 4 * 365 * 86400L, "spam", tag))
+        assertEquals(listOf(real.id), store.alerts(alice.pubkey, emptySet(), 10).map { it.event.id })
+    }
+
+    @Test
+    fun peopleYouFollowAndNamesAreFoundFirst() {
+        val named = LocalSigner(Keys.generate())
+        insert(event(alice, Kind.METADATA, 100, """{"name":"x","about":"I like jack"}"""), event(named, Kind.METADATA, 90, """{"display_name": "Jack"}"""))
+        repeat(12) { insert(event(LocalSigner(Keys.generate()), Kind.METADATA, 200L + it, """{"name":"s$it","about":"jack fan"}""")) }
+        store.setFollows(listOf(alice.pubkey))
+        assertEquals(listOf(alice.pubkey, named.pubkey), store.searchProfiles("jack", 12).map { it.pubkey }.take(2))
     }
 }

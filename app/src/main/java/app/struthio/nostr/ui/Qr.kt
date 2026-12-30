@@ -4,6 +4,7 @@
  */
 package app.struthio.nostr.ui
 
+import android.os.Looper
 import app.struthio.nostr.str
 import app.struthio.nostr.R
 import android.Manifest
@@ -71,7 +72,6 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.EncodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.ReaderException
 import com.google.zxing.common.BitMatrix
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
@@ -120,7 +120,8 @@ private class QrCamera(
             val source = PlanarYUVLuminanceSource(data, width, height, 0, 0, width, height, false)
             val text = qr.decode(BinaryBitmap(HybridBinarizer(source))).text
             if (finished.compareAndSet(false, true)) onCode(text)
-        } catch (_: ReaderException) {
+        } catch (_: Exception) {
+            // Nearly always no code in this frame. A damaged one can make the reader fail in other ways.
             qr.reset()
         } finally {
             image.close()
@@ -226,6 +227,9 @@ private class QrCamera(
 private fun CameraPreview(onCode: (String) -> Unit, onError: () -> Unit) {
     val context = LocalContext.current
     val camera = remember { mutableStateOf<QrCamera?>(null) }
+    // The camera answers on a thread of its own, and what's done with a code, like closing the
+    // keyboard, is only allowed on the main one.
+    val main = remember { Handler(Looper.getMainLooper()) }
     DisposableEffect(Unit) {
         onDispose { camera.value?.stop() }
     }
@@ -235,7 +239,7 @@ private fun CameraPreview(onCode: (String) -> Unit, onError: () -> Unit) {
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     /** The preview is ready: open the camera. */
                     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                        camera.value = QrCamera(context, surface, onCode, onError).also(QrCamera::start)
+                        camera.value = QrCamera(context, surface, { code -> main.post { onCode(code) } }, { main.post { onError() } }).also(QrCamera::start)
                     }
 
                     /** Nothing to do when the preview is resized. */
