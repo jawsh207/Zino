@@ -236,6 +236,7 @@ fun ChatScreen(room: String) {
     val me = core.me ?: return
     val members = remember(room) { room.split(',').toSet() }
     val others = members - me
+    LaunchedEffect(room) { core.prepareChat(others) }
     val messages by liveQuery(emptyList<Dm>(), room) { core.store.messages(room, 300) }
     val reactions by liveQuery(emptyMap<String, List<DmReaction>>(), room) { core.store.dmReactions(room) }
     val byId = remember(messages) { messages.associateBy { it.id } }

@@ -165,7 +165,7 @@ class Nav(private val scope: CoroutineScope, private val snackbar: SnackbarHostS
 /** A tab in the bottom bar, with its icons when chosen and not. */
 private class Tab(val label: String, val on: ImageVector, val off: ImageVector)
 
-private val TABS = listOf(
+private val TABS get() = listOf(
     Tab(str(R.string.home), Icons.Rounded.Home, Icons.Outlined.Home),
     Tab(str(R.string.messages), Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
     Tab(str(R.string.wallet), Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),

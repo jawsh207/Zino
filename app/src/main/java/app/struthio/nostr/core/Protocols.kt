@@ -319,7 +319,7 @@ fun formatSats(msats: Long): String =
 
 /** For places with room for one line: notifications, previews and the like. */
 fun summarizeInvoices(text: String): String = replaceInvoices(text) { invoice ->
-    "Lightning invoice" + (invoice.msats?.let { " for " + formatSats(it) } ?: "")
+    invoice.msats?.let { words("Lightning invoice for %1\$s", formatSats(it)) } ?: words("Lightning invoice")
 }
 
 /** Null unless the text is a whole invoice with a valid checksum. */
@@ -504,9 +504,9 @@ data class RelayInfo(
     /** The one thing worth knowing from a list of relays. */
     val tag: String?
         get() = when {
-            paymentRequired == true || fees.isNotEmpty() -> "Paid"
-            restrictedWrites == true -> "Restricted"
-            authRequired == true -> "Sign-in required"
+            paymentRequired == true || fees.isNotEmpty() -> words("Paid")
+            restrictedWrites == true -> words("Restricted")
+            authRequired == true -> words("Sign-in required")
             else -> null
         }
 }
@@ -541,8 +541,8 @@ fun parseRelayInfo(json: String): RelayInfo? = runCatching {
         authRequired = flag(limits, "auth_required"),
         paymentRequired = flag(limits, "payment_required"),
         restrictedWrites = flag(limits, "restricted_writes"),
-        fees = feeLines("admission", "To join") + feeLines("subscription", "Subscription") + feeLines("publication", "Per post"),
-        limits = RELAY_LIMITS.mapNotNull { (key, label) -> limits.optLong(key, 0).takeIf { it > 0 }?.let { label to "%,d".format(Locale.US, it) } },
+        fees = feeLines("admission", words("To join")) + feeLines("subscription", words("Subscription")) + feeLines("publication", words("Per post")),
+        limits = RELAY_LIMITS.mapNotNull { (key, label) -> limits.optLong(key, 0).takeIf { it > 0 }?.let { words(label) to "%,d".format(Locale.US, it) } },
     )
 }.getOrNull()
 
@@ -556,7 +556,7 @@ private fun feeText(fee: JSONObject): String {
         else -> "%,d %s".format(Locale.US, amount, unit)
     }
     val days = fee.optLong("period") / 86_400
-    return if (days > 0) "$price every $days days" else price
+    return if (days > 0) words("%1\$s every %2\$s days", price, days) else price
 }
 
 private val RELAY_LIMITS = listOf(
@@ -568,17 +568,23 @@ private val RELAY_LIMITS = listOf(
     "min_pow_difficulty" to "Proof of work needed",
 )
 
+/** Turns this folder's English words into the phone's language. Set as the app starts (Texts.kt), as this code has no Android. */
+@Volatile internal var translate: (String) -> String = { it }
+
+/** A piece of text from this folder, translated, with any [args] filled in. */
+internal fun words(english: String, vararg args: Any): String = translate(english).format(Locale.US, *args)
+
 /** What a NIP means to someone using the app. */
 fun nipName(nip: Int): String = when (nip) {
-    9 -> "Deleting notes"
-    17, 59 -> "Private messages"
-    40 -> "Expiring notes"
-    42 -> "Sign-in"
-    45 -> "Counts"
-    50 -> "Search"
-    65 -> "Relay lists"
-    70 -> "Protected notes"
-    77 -> "Fast sync"
+    9 -> words("Deleting notes")
+    17, 59 -> words("Private messages")
+    40 -> words("Expiring notes")
+    42 -> words("Sign-in")
+    45 -> words("Counts")
+    50 -> words("Search")
+    65 -> words("Relay lists")
+    70 -> words("Protected notes")
+    77 -> words("Fast sync")
     else -> "NIP-$nip"
 }
 
@@ -929,6 +935,13 @@ fun trustedNetwork(me: String, follows: Set<String>, theirLists: Collection<Coll
     theirLists.forEach { list -> list.toSet().forEach { counts[it] = (counts[it] ?: 0) + 1 } }
     return counts.filterValues { it >= threshold }.keys + follows + me
 }
+
+/**
+ * The `a` tag naming an addressable post, like an article, by its address, as its id changes with each
+ * edit. Empty for other kinds.
+ */
+fun addressTags(event: Event, hint: String = ""): Tags =
+    if (Kind.isAddressable(event.kind)) listOf(listOf("a", addressOf(event), hint).dropLastWhile { it.isEmpty() }) else emptyList()
 
 /** The tags for a NIP-56 report of [event]: the person and the post, with the reason. */
 fun reportTags(event: Event, type: String): Tags =

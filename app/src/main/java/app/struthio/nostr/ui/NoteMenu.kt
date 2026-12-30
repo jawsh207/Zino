@@ -52,7 +52,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import app.struthio.nostr.data.Feed
 import app.struthio.nostr.data.FeedSource
 
-private val REPORT_TYPES = listOf(
+private val REPORT_TYPES get() = listOf(
     "spam" to str(R.string.spam),
     "nudity" to str(R.string.nudity),
     "profanity" to str(R.string.hateful_or_abusive),

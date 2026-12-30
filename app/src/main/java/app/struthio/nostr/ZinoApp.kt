@@ -48,8 +48,9 @@ class ZinoApp : Application() {
     fun appStarted() {
         started++
         core.checkNetwork()
+        val stillConnected = core.pool.inForeground
         core.pool.activityStarted()
-        core.resumed()
+        core.resumed(stillConnected)
     }
 
     /** The app went away. */

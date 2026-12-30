@@ -370,7 +370,10 @@ interface Signer {
  */
 class LocalSigner(private val secret: ByteArray) : Signer {
     override val pubkey: String = Keys.publicKey(secret)
-    private val conversations = HashMap<String, ByteArray>()
+    private val conversations = object : LinkedHashMap<String, ByteArray>(64, 0.75f, true) {
+        /** Keeps the most recent ones: every gift wrap comes from a new key, never seen again. */
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > 256
+    }
 
     /** The NIP-44 key shared with [peer], worked out once and then remembered. */
     private fun conversation(peer: String): ByteArray = synchronized(conversations) {
@@ -395,7 +398,7 @@ class LocalSigner(private val secret: ByteArray) : Signer {
 /** Signed in with an npub: everything can be read, nothing can be signed. */
 class ReadOnlySigner(override val pubkey: String) : Signer {
     /** The answer to anything that needs the private key. */
-    private fun refuse(): Nothing = throw IllegalStateException("This account is read-only. Sign in with your private key or a signer app.")
+    private fun refuse(): Nothing = throw IllegalStateException(words("This account is read-only. Sign in with your private key or a signer app."))
     /** Read-only: can't sign. */
     override suspend fun sign(draft: Draft, background: Boolean): Event = refuse()
     /** Read-only: can't encrypt. */

@@ -37,6 +37,7 @@ import app.struthio.nostr.core.parsePaymentTargets
 import app.struthio.nostr.core.withPaymentTargets
 import app.struthio.nostr.core.Status
 import app.struthio.nostr.core.addressOf
+import app.struthio.nostr.core.addressTags
 import app.struthio.nostr.core.KeyBackup
 import app.struthio.nostr.core.Keys
 import app.struthio.nostr.core.Kind
@@ -111,6 +112,7 @@ import app.struthio.nostr.net.RelayStats
 import app.struthio.nostr.net.Subscription
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.joinAll
@@ -279,6 +281,7 @@ class Core(
     /** One change to your follows, mutes or bookmarks at a time, so two quick ones can't lose each other. */
     private val followsLock = Mutex()
     private val nip05Checked = HashSet<String>()
+    private val nip05Slots = Semaphore(4)
 
     /**
      * Asks Android whether there's a network right now and tells the relays. Network news can go
@@ -347,6 +350,10 @@ class Core(
             waiting.value = store.outgoingCount()
             ready.complete(Unit)
             store.prune(me, CACHE_EVENTS, saved = bookmarks.value)
+            val known = me?.let { store.rooms(it) }.orEmpty().flatMap { it.members } + followedListAddresses(prefs).map { it.split(':')[1] }
+            store.pruneStrangers(me, CACHE_STRANGERS, known, bookmarks.value)
+            Http.trimCache(previewDir, PREVIEW_CACHE_BYTES)
+            Http.trimCache(relayInfoDir, RELAY_INFO_CACHE_BYTES)
             Http.trimCache(imageDir, IMAGE_CACHE_BYTES)
             Http.trimCache(frameDir, FRAME_CACHE_BYTES)
         }
@@ -517,11 +524,14 @@ class Core(
     /** Like, reply, boost and zap counts for these posts, without anything muted. */
     internal fun countsOf(ids: List<String>): Map<String, Stats> = store.stats(ids, me, muted.value, ::uncounted)
 
-    /** Your notifications, newest first, without anything muted, and without replies to other people if those are off. */
-    fun visibleAlerts(me: String, limit: Int): List<Alert> {
+    /**
+     * Your notifications, newest first, without anything muted, and without replies to other people if
+     * those are off. With [unreadSince], only unread ones from after it.
+     */
+    fun visibleAlerts(me: String, limit: Int, unreadSince: Long? = null): List<Alert> {
         val all = threadAlertsEnabled()
         // Busy threads can be most of the list, so more is read when they're left out.
-        return store.alerts(me, muted.value, if (all) limit else limit * 3)
+        return store.alerts(me, muted.value, if (all) limit else limit * 3, unreadSince)
             .filterNot { mutedContent(it.event) || mutedThread(it.event) || (!all && it.aside) }
             .take(limit)
     }
@@ -589,14 +599,33 @@ class Core(
         verifyNip05(profile)
     }
 
-    /** NIP-05: only a matching pubkey at the domain earns the check mark. Redirects are not followed. */
+    /**
+     * NIP-05: only a matching pubkey at the domain earns the check mark. Redirects are not followed.
+     * A few sites are asked at a time, as a feed can bring in hundreds of profiles at once, and the
+     * answer is kept: a week for a match, a day otherwise, an hour when the site couldn't be reached.
+     */
     private fun verifyNip05(profile: Profile) {
         val address = profile.nip05 ?: return
         synchronized(nip05Checked) { if (!nip05Checked.add(profile.pubkey + address)) return }
         scope.launch {
-            if (nip05Matches(profile)) {
-                main.post { profiles[profile.pubkey]?.let { profiles[profile.pubkey] = it.copy(verified = true) } }
-            }
+            val known = store.addressCheck(profile.pubkey, address)
+            if (known?.first == true) showVerified(profile, true)
+            val keep = if (known?.first == true) ADDRESS_KEEP_S else ADDRESS_RETRY_S
+            val now = nowSeconds()
+            if (known != null && now - known.second < keep) return@launch
+            val answer = nip05Slots.withPermit { runCatching { askNip05(address) == profile.pubkey } }
+            val unreached = answer.exceptionOrNull() is java.io.IOException
+            val theirs = answer.getOrDefault(unreached && known?.first == true)
+            store.setAddressCheck(profile.pubkey, address, theirs, if (unreached) now - keep + 3600 else now)
+            showVerified(profile, theirs)
+        }
+    }
+
+    /** Shows or takes away the check mark, unless the person has changed their address meanwhile. */
+    private fun showVerified(profile: Profile, verified: Boolean) {
+        main.post {
+            profiles[profile.pubkey]?.takeIf { it.nip05 == profile.nip05 && it.verified != verified }
+                ?.let { profiles[profile.pubkey] = it.copy(verified = verified) }
         }
     }
 
@@ -608,14 +637,15 @@ class Core(
         if (isNip05Address(text)) withContext(Dispatchers.IO) { nip05Owner(text) } else null
 
     /** Looks up who a Nostr address like name@example.com belongs to, from its site. */
-    private fun nip05Owner(address: String): String? {
+    private fun nip05Owner(address: String): String? = runCatching { askNip05(address) }.getOrNull()
+
+    /** Asks an address's site whose it is. Throws if the site can't be reached or answers something else. */
+    private fun askNip05(address: String): String? {
         val at = address.lastIndexOf('@').takeIf { it > 0 } ?: return null
         val name = address.substring(0, at).lowercase()
         val domain = address.substring(at + 1)
-        return runCatching {
-            val url = "https://$domain/.well-known/nostr.json?name=${URLEncoder.encode(name, "UTF-8")}"
-            Http.json(url, followRedirects = false).getJSONObject("names").optString(name).takeIf(Hex::isKey)
-        }.getOrNull()
+        val url = "https://$domain/.well-known/nostr.json?name=${URLEncoder.encode(name, "UTF-8")}"
+        return Http.json(url, followRedirects = false).getJSONObject("names").optString(name).takeIf(Hex::isKey)
     }
 
     /** "_@example.com" is the NIP-05 way of saying "example.com". */
@@ -1134,9 +1164,12 @@ class Core(
     @Volatile private var resumedAt = 0L
     @Volatile private var alertsCurrentAt = 0L
 
-    /** The app came to the front with this account. */
-    fun resumed() {
-        resumedAt = System.currentTimeMillis()
+    /**
+     * The app came to the front with this account. After a short trip away the relays are
+     * [stillConnected], and notifications kept coming in all along.
+     */
+    fun resumed(stillConnected: Boolean = false) {
+        if (!stillConnected) resumedAt = System.currentTimeMillis()
         catchUp()
     }
 
@@ -1415,7 +1448,7 @@ class Core(
 
     /** NIP-09. Relays decide whether to honour this, which the confirmation says. */
     suspend fun deleteNote(event: Event) {
-        publish(Draft(author(), nowSeconds(), Kind.DELETION, listOf(listOf("e", event.id), listOf("k", event.kind.toString())), ""))
+        publish(Draft(author(), nowSeconds(), Kind.DELETION, listOf(listOf("e", event.id)) + addressTags(event) + listOf(listOf("k", event.kind.toString())), ""))
         withContext(Dispatchers.Main) { deleted[event.id] = true }
     }
 
@@ -1507,6 +1540,7 @@ class Core(
         val generic = target.kind != Kind.NOTE
         val tags = ArrayList<List<String>>()
         tags += listOf("e", target.id, hint)
+        tags += addressTags(target, hint)
         tags += listOf("p", target.pubkey)
         if (generic) tags += listOf("k", target.kind.toString())
         val protected = target.tags.any { it.firstOrNull() == "-" }
@@ -1522,7 +1556,7 @@ class Core(
             listOf("e", target.id, hint, target.pubkey),
             listOf("p", target.pubkey, hint),
             listOf("k", target.kind.toString()),
-        )
+        ) + addressTags(target, hint)
         val shown = { s: Stats -> s.copy(mine = reactionGlyph(content), reactions = s.reactions + if (s.mine == null) 1 else 0, mineReacted = true) }
         tentatively(target.id, shown) { publish(Draft(author(), nowSeconds(), Kind.REACTION, tags, content)) }
     }
@@ -1855,6 +1889,7 @@ class Core(
         tags += listOf("p", recipient)
         target?.let {
             tags += listOf("e", it.id)
+            tags += addressTags(it)
             tags += listOf("k", it.kind.toString())
         }
         val active = signer.value ?: throw UserError(str(R.string.sign_in_first))
@@ -1936,7 +1971,7 @@ class Core(
                 val file = parseFileMessage(rumor)
                 val text = when {
                     rumor.kind == Kind.DM -> rumor.content
-                    file?.type?.startsWith("image/") == true -> "Photo"
+                    file?.type?.startsWith("image/") == true -> str(R.string.photo)
                     file?.type?.startsWith("audio/") == true -> str(R.string.voice_message)
                     else -> str(R.string.file)
                 }
@@ -1985,16 +2020,43 @@ class Core(
     /** A time up to two days back, so gift wraps don't reveal when they were sent. */
     private fun pastTime() = nowSeconds() - secureRandom.nextInt(2 * 86400)
 
-    /** Someone's messaging relays (NIP-17), fetched from their relays and the lookup relays. */
+    /** A lookup of someone's messaging relays: when it began, and what it found. */
+    private class RelayLookup(val at: Long, val relays: Deferred<List<String>>)
+
+    private val dmLookups = HashMap<String, RelayLookup>()
+
+    /**
+     * Someone's messaging relays (NIP-17). They're looked up at most once an hour, as a lookup waits
+     * for every relay asked; opening the chat starts it, so it's usually done by the time you send.
+     */
     private suspend fun dmRelaysOf(pubkey: String): List<String> {
-        pool.query(
+        val lookup = synchronized(dmLookups) {
+            dmLookups[pubkey]?.takeIf { nowSeconds() - it.at < DM_RELAYS_KEEP_S }
+                ?: RelayLookup(nowSeconds(), scope.async { findDmRelays(pubkey) }).also { dmLookups[pubkey] = it }
+        }
+        return lookup.relays.await()
+    }
+
+    /** Looks someone's messaging relays up on their relays and the lookup relays, falling back on what's stored. */
+    private suspend fun findDmRelays(pubkey: String): List<String> {
+        val newest = java.util.concurrent.atomic.AtomicReference<Pair<Event, String>?>()
+        val answered = pool.query(
             (relaysOf(pubkey)?.write.orEmpty() + lookupRelays() + DEFAULT_RELAYS).toSet(),
             listOf(Filter(authors = listOf(pubkey), kinds = listOf(Kind.DM_RELAYS), limit = 1)),
-            onEvent = ::ingest,
-        )
-        delay(150)
-        return store.latest(pubkey, Kind.DM_RELAYS)?.tags?.values("relay")?.mapNotNull(::normalizeRelay).orEmpty()
+        ) { e, relay ->
+            if (e.pubkey == pubkey && e.kind == Kind.DM_RELAYS) {
+                newest.updateAndGet { old -> if (old != null && old.first.createdAt >= e.createdAt) old else e to relay }
+            }
+        }
+        newest.get()?.let { (e, relay) -> storeNow(e, relay) }
+        val relays = store.latest(pubkey, Kind.DM_RELAYS)?.tags?.values("relay")?.mapNotNull(::normalizeRelay).orEmpty()
+        // Nothing learned: the next message looks again.
+        if (relays.isEmpty() || answered.isEmpty()) synchronized(dmLookups) { dmLookups.remove(pubkey) }
+        return relays
     }
+
+    /** A chat was opened: looks up where its people receive messages, so sending needn't wait for it. */
+    fun prepareChat(people: Set<String>) = people.forEach { scope.launch { runCatching { dmRelaysOf(it) } } }
 
     /** Seals and sends one rumor to everyone in the room, and a copy to yourself. Returns what was sent. */
     private suspend fun deliver(room: Set<String>, kind: Int, extraTags: Tags, content: String): Draft {
@@ -2088,9 +2150,9 @@ class Core(
         )
         val rumor = deliver(room, Kind.FILE_DM, tags, upload.url)
         val label = when {
-            type.startsWith("image/") -> "Photo"
+            type.startsWith("image/") -> str(R.string.photo)
             type.startsWith("audio/") -> str(R.string.voice_message)
-            else -> "File"
+            else -> str(R.string.file)
         }
         store.addDm(Dm(rumor.id, roomKey(room), rumor.pubkey, rumor.createdAt, label, file))
         changes.tryEmit(Unit)
@@ -2905,7 +2967,7 @@ class Core(
                 prefs.edit().putStringSet("notified_wraps", (seen + fresh.map { it.id }).toList().takeLast(300).toSet()).apply()
             }
             delay(500)
-            val alerts = visibleAlerts(pubkey, 30).filter { it.event.createdAt > since }
+            val alerts = visibleAlerts(pubkey, 30, unreadSince = maxOf(since, prefs.getLong("alerts_read", 0L)))
             val names = notificationNames(alerts.map { it.actor }.distinct(), checker)
             AppLog.add("background check: ${alerts.size} alerts, $messages messages, ${answered.size} relays answered")
             // With several accounts, each notification says whose it is.
@@ -2989,7 +3051,7 @@ class Core(
 
     /** Asks every relevant relay what it holds for this account. The report has public data only. */
     suspend fun accountCheck(): String = withContext(Dispatchers.IO) {
-        val pubkey = me ?: return@withContext "Not signed in."
+        val pubkey = me ?: return@withContext str(R.string.sign_in_first)
         val active = signer.value
         val relays = (lookupRelays() + DEFAULT_RELAYS).toSet() + writeRelays() + readRelays()
         pool.clearProblems()
@@ -3097,11 +3159,8 @@ class Core(
     }
 
     /** Unread means not opened here. Marking all read moves a line that older items fall behind. */
-    fun unreadAlerts(me: String): Set<String> {
-        val since = prefs.getLong("alerts_read", 0L)
-        val read = store.readAlerts()
-        return visibleAlerts(me, 150).filter { it.event.createdAt > since && it.event.id !in read }.map { it.event.id }.toSet()
-    }
+    fun unreadAlerts(me: String): Set<String> =
+        visibleAlerts(me, 150, unreadSince = prefs.getLong("alerts_read", 0L)).map { it.event.id }.toSet()
 
     /** How many unread messages each chat has. */
     fun unreadRooms(me: String): Map<String, Int> = store.unreadRooms(me, prefs.getLong("dms_read", 0L))
@@ -3251,6 +3310,15 @@ class Core(
         private const val MAX_VIDEO_BYTES = 4L * 1024 * 1024 * 1024
         private const val FRAME_CACHE_BYTES = 24L * 1024 * 1024
 
+        /** How long a Nostr address that checked out is trusted, and how soon one that didn't is asked again. */
+        private const val ADDRESS_KEEP_S = 7 * 86400L
+        private const val ADDRESS_RETRY_S = 86400L
+        /** How long someone's messaging relays are used before they're looked up again. */
+        private const val DM_RELAYS_KEEP_S = 60 * 60L
+        /** How many profiles, lists and articles by people you don't follow are kept. */
+        private const val CACHE_STRANGERS = 5_000
+        private const val PREVIEW_CACHE_BYTES = 4L * 1024 * 1024
+        private const val RELAY_INFO_CACHE_BYTES = 2L * 1024 * 1024
         /** How old your own lists may get before they're fetched again on coming back. */
         private const val OWN_LISTS_EVERY_S = 10 * 60L
         /** How long a zap that stopped halfway is picked up where it left off. */

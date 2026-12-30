@@ -570,4 +570,13 @@ class ProtocolTest {
         assertTrue(Kind.ADDRESSED.containsAll(listOf(Kind.NOTE, Kind.COMMENT, Kind.REACTION, Kind.REPOST, Kind.HIGHLIGHT)))
         assertTrue(listOf(Kind.MUTES, Kind.FOLLOWS, Kind.REPORT, Kind.FOLLOW_SET, Kind.BOOKMARKS).none { it in Kind.ADDRESSED })
     }
+
+    @Test
+    fun articlesAreAlsoNamedByTheirAddress() {
+        val signer = LocalSigner(Keys.generate())
+        val article = signer.signNow(Draft(signer.pubkey, 1, Kind.ARTICLE, listOf(listOf("d", "x")), "text"))
+        assertEquals(listOf(listOf("a", "30023:${signer.pubkey}:x", "wss://r.example")), addressTags(article, "wss://r.example"))
+        assertEquals(listOf(listOf("a", "30023:${signer.pubkey}:x")), addressTags(article))
+        assertTrue(addressTags(signer.signNow(Draft(signer.pubkey, 1, Kind.NOTE, emptyList(), "hi"))).isEmpty())
+    }
 }

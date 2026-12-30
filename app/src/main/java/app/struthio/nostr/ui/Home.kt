@@ -88,7 +88,7 @@ import app.struthio.nostr.data.Feed
 import app.struthio.nostr.data.FeedSource
 import kotlinx.coroutines.flow.Flow
 
-private val SOURCES = listOf(
+private val SOURCES get() = listOf(
     str(R.string.following) to FeedSource.Following,
     str(R.string.trending) to FeedSource.Trending,
     str(R.string.global) to FeedSource.Global,

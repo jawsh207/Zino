@@ -79,9 +79,10 @@ Each account on the phone has its own database, settings and secrets files (`dat
 - `room_subjects`: the newest name of each conversation
 - `wraps`: which gift wraps were already opened, and when they were made
 - `outbox`: signed events waiting for a connection
+- `addresses`: which Nostr addresses (NIP-05) were checked, and when, so sites aren't asked at every start
 - `reads`: what you've already seen, for unread markers
 
-The cache is pruned at start past the newest 20,000 events: ordinary events from people you don't follow go first, and posts by people you follow go after 90 days. Your own events, bookmarks, deletions, profiles and lists always stay.
+The cache is pruned at start past the newest 20,000 events: ordinary events from people you don't follow go first, and posts by people you follow go after 90 days. Your own events, bookmarks (private ones too) and deletions always stay. Profiles, lists and articles replace themselves; those by people you neither follow nor chat with are kept to the 5,000 stored last. Pictures, video stills, link previews and relay details on disk each have a size limit.
 
 Deletions (NIP-09) remove the events they point at, by id or, for addressable events like lists, by address (every version up to the deletion's time), but only when the author matches. A deletion that arrives first also stops the deleted event from being stored later.
 
@@ -241,9 +242,9 @@ The mute list (NIP-51, kind 10000) can hold people (`p`), words (`word`), hashta
 
 Every word Zino shows lives in `app/src/main/res/values/strings.xml`. Code asks for text with `str(R.string.name)`, or `plural(R.plurals.name, count)` for text that changes with a number. Both are in `Texts.kt`, and unlike Compose's own `stringResource` they work anywhere: in click handlers, in Core's error messages and in notifications.
 
-A translation is a copy of that file in a `values-xx` folder, like `values-de`. Android then picks the language from the phone's settings, or from Zino's own entry in the system's per-app language setting. Changing the language restarts the screen, so nothing keeps the old language.
+A translation is a copy of that file in a `values-xx` folder, like `values-de`. Android then picks the language from the phone's settings, or from Zino's own entry in the system's per-app language setting. Changing the language redraws everything in place (`LocalLanguage` in `MainActivity`), so open screens stay open; text must be looked up while drawing, never kept in a top-level `val`.
 
-Some text still comes in English from places that can't use Android resources: what relays say about themselves, the relay details read by `core/Protocols.kt`, the account check report, and messages from `net/`.
+`core/` has no Android, so its few words are written in English with `words("…")` and swapped for the phone's language through the table in `Texts.kt`. What relays say about themselves, technical errors and the account check report stay in English.
 
 ## Screens
 

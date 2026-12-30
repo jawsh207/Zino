@@ -406,4 +406,53 @@ class StoreTest {
         store.retryProvider(alice.pubkey, now)
         assertEquals(1_000_000L, store.stats(listOf(note.id), null).getValue(note.id).zapMsats)
     }
+
+    @Test
+    fun onlyUnreadNotificationsAreAskedFor() {
+        val tag = listOf(listOf("p", alice.pubkey))
+        val old = event(bob, Kind.NOTE, 100, "old", tag)
+        val opened = event(bob, Kind.NOTE, 300, "opened", tag)
+        val new = event(bob, Kind.NOTE, 400, "new", tag)
+        insert(old, opened, new)
+        store.markRead(opened.id, 500)
+        assertEquals(3, store.alerts(alice.pubkey, emptySet(), 10).size)
+        assertEquals(listOf(new.id), store.alerts(alice.pubkey, emptySet(), 10, unreadSince = 200).map { it.event.id })
+    }
+
+    @Test
+    fun mutedPeopleDoNotCrowdOutOtherNotifications() {
+        val tag = listOf(listOf("p", alice.pubkey))
+        val carol = LocalSigner(Keys.generate())
+        insert(event(carol, Kind.NOTE, 100, "hi", tag), *Array(5) { event(bob, Kind.NOTE, 200L + it, "spam $it", tag) })
+        assertEquals(listOf(carol.pubkey), store.alerts(alice.pubkey, setOf(bob.pubkey), 3).map { it.actor })
+    }
+
+    @Test
+    fun strangersProfilesAreKeptToALimit() {
+        val people = List(5) { LocalSigner(Keys.generate()) }
+        people.forEach { insert(event(it, Kind.METADATA, 100, "{}")) }
+        insert(event(alice, Kind.METADATA, 100, "{}"))
+        store.setFollows(listOf(people[0].pubkey))
+        store.pruneStrangers(alice.pubkey, keep = 2, spare = listOf(people[1].pubkey))
+        val left = people.map { store.latest(it.pubkey, Kind.METADATA) != null }
+        // Followed, spared, dropped as the longest stored, then the two stored last.
+        assertEquals(listOf(true, true, false, true, true), left)
+        assertNotNull(store.latest(alice.pubkey, Kind.METADATA))
+    }
+
+    @Test
+    fun addressChecksAreRemembered() {
+        assertNull(store.addressCheck(bob.pubkey, "bob@a.example"))
+        store.setAddressCheck(bob.pubkey, "bob@a.example", true, 100)
+        assertEquals(true to 100L, store.addressCheck(bob.pubkey, "bob@a.example"))
+        assertNull(store.addressCheck(bob.pubkey, "bob@b.example"))
+    }
+
+    @Test
+    fun headlinesAndWordsComeFromTheTextFile() {
+        app.struthio.nostr.Texts.use(RuntimeEnvironment.getApplication())
+        insert(event(bob, Kind.REACTION, 100, "+", listOf(listOf("e", "a".repeat(64)), listOf("p", alice.pubkey))))
+        assertEquals("Bob reacted \uD83D\uDC9C", store.alerts(alice.pubkey, emptySet(), 10).single().headline("Bob"))
+        assertEquals("Lightning invoice for 5 sats", app.struthio.nostr.core.words("Lightning invoice for %1\$s", "5 sats"))
+    }
 }

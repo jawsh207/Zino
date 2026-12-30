@@ -12,6 +12,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalConfiguration
+import app.struthio.nostr.ui.LocalLanguage
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -54,10 +57,13 @@ class MainActivity : ComponentActivity() {
             deepLink.value = Shortcuts.linkOf(intent)
         }
         setContent {
-            ZinoTheme {
-                val core by app.current.collectAsState()
-                // A switch to another account starts the screens afresh, with nothing carried over.
-                core?.let { key(it) { App(it, deepLink) } }
+            // Text is looked up without Compose knowing, so a new language has to redraw everything.
+            CompositionLocalProvider(LocalLanguage provides LocalConfiguration.current.locales.toLanguageTags()) {
+                ZinoTheme {
+                    val core by app.current.collectAsState()
+                    // A switch to another account starts the screens afresh, with nothing carried over.
+                    core?.let { key(it) { App(it, deepLink) } }
+                }
             }
         }
     }

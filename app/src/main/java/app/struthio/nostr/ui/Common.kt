@@ -75,7 +75,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -87,20 +87,26 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 val LocalCore = staticCompositionLocalOf<Core> { error("no core") }
+
+/** The languages text is shown in. Static, so a change redraws every screen while keeping what's open. */
+val LocalLanguage = staticCompositionLocalOf { "" }
 val LocalNav = staticCompositionLocalOf<Nav> { error("no nav") }
 
 /** Side margin of every page, shared by search bars, cards and lists, as in Dialtone. */
 val PageGutter = 16.dp
 
-/** A screen's value that follows the cache. */
+/**
+ * A screen's value that follows the cache. It's read again as soon as something changes, then at most
+ * every 300 ms while changes keep coming, as they do for seconds on end when the app starts.
+ */
 @Composable
 fun <T> liveQuery(initial: T, vararg keys: Any?, query: () -> T): State<T> {
     val core = LocalCore.current
     return produceState(initial, core, *keys) {
         value = withContext(Dispatchers.IO) { query() }
-        core.changes.collectLatest {
-            delay(300)
+        core.changes.conflate().collect {
             value = withContext(Dispatchers.IO) { query() }
+            delay(300)
         }
     }
 }
@@ -417,10 +423,10 @@ fun CardRow(
 fun relativeTime(createdAt: Long, now: Long = System.currentTimeMillis() / 1000): String {
     val s = (now - createdAt).coerceAtLeast(0)
     return when {
-        s < 60 -> "now"
-        s < 3600 -> "${s / 60}m"
-        s < 86400 -> "${s / 3600}h"
-        s < 7 * 86400 -> "${s / 86400}d"
+        s < 60 -> str(R.string.time_now)
+        s < 3600 -> str(R.string.time_x_minutes, s / 60)
+        s < 86400 -> str(R.string.time_x_hours, s / 3600)
+        s < 7 * 86400 -> str(R.string.time_x_days, s / 86400)
         else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(createdAt * 1000))
     }
 }

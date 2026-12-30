@@ -24,6 +24,7 @@ import app.struthio.nostr.core.emojiMap
 import app.struthio.nostr.core.summarizeInvoices
 import app.struthio.nostr.core.fileFromJson
 import app.struthio.nostr.core.fileToJson
+import app.struthio.nostr.core.formatSats
 import app.struthio.nostr.core.glimpseOf
 import app.struthio.nostr.core.namesPerson
 import app.struthio.nostr.core.parentAddresses
@@ -106,9 +107,9 @@ data class Alert(
 
     /** The notification's title, like "Alice reacted 💜". */
     fun headline(name: String): String = when (event.kind) {
-        Kind.REACTION -> "$name reacted ${(reactionGlyph(event.content) ?: customGlyph(event.content, event.tags)).orEmpty()}".trim()
-        Kind.REPOST, Kind.GENERIC_REPOST -> "$name boosted your note"
-        Kind.ZAP_RECEIPT -> "$name zapped ${msats / 1000} sats"
+        Kind.REACTION -> str(R.string.x_reacted_x, name, (reactionGlyph(event.content) ?: customGlyph(event.content, event.tags)).orEmpty()).trim()
+        Kind.REPOST, Kind.GENERIC_REPOST -> str(R.string.x_boosted_your_post, name)
+        Kind.ZAP_RECEIPT -> str(R.string.x_zapped_x, name, formatSats(msats))
         Kind.HIGHLIGHT -> str(R.string.x_highlighted_your_post, name)
         else -> replyHeadline(name)
     }
@@ -170,12 +171,16 @@ private const val CREATE_ROOM_SUBJECTS =
 private const val CREATE_DM_REACTIONS =
     "CREATE TABLE dm_reactions(id TEXT PRIMARY KEY, room TEXT NOT NULL, target TEXT NOT NULL, sender TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL)"
 
+private const val CREATE_ADDRESSES =
+    "CREATE TABLE addresses(pubkey TEXT PRIMARY KEY, address TEXT NOT NULL, theirs INTEGER NOT NULL, checked_at INTEGER NOT NULL)"
+
 /**
  * The database itself, one file per account. Version 5 added replies and reactions in private
  * messages, version 6 the outbox of events waiting to be sent, version 7 the time of each opened
- * gift wrap, for comparing lists with relays (NIP-77), and version 8 the names of conversations.
+ * gift wrap, for comparing lists with relays (NIP-77), version 8 the names of
+ * conversations, and version 9 which Nostr addresses (NIP-05) were checked.
  */
-class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(context, name, null, 8) {
+class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(context, name, null, 9) {
 
     /** Lets reading and writing happen at the same time. */
     override fun onConfigure(db: SQLiteDatabase) {
@@ -218,6 +223,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         db.execSQL(CREATE_READS)
         db.execSQL(CREATE_OUTBOX)
         db.execSQL(CREATE_ROOM_SUBJECTS)
+        db.execSQL(CREATE_ADDRESSES)
     }
 
     /** Brings an older database up to date, one version at a time. */
@@ -235,6 +241,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         if (oldVersion < 7) db.execSQL("ALTER TABLE wraps ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
         // Messages opened before this kept no subject, so older chats get a name only from new messages.
         if (oldVersion < 8) db.execSQL(CREATE_ROOM_SUBJECTS)
+        if (oldVersion < 9) db.execSQL(CREATE_ADDRESSES)
     }
 
     /** Stores a batch and returns what is new. */
@@ -666,6 +673,20 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         )
     }
 
+    /** The last check of someone's Nostr address (NIP-05): whether it was theirs, and when. Null if never checked. */
+    fun addressCheck(pubkey: String, address: String): Pair<Boolean, Long>? =
+        readableDatabase.rawQuery("SELECT theirs, checked_at FROM addresses WHERE pubkey=? AND address=?", arrayOf(pubkey, address)).use {
+            if (it.moveToFirst()) (it.getInt(0) == 1) to it.getLong(1) else null
+        }
+
+    /** Remembers a check of someone's Nostr address, so their site isn't asked at every start. */
+    fun setAddressCheck(pubkey: String, address: String, theirs: Boolean, at: Long) {
+        writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO addresses(pubkey, address, theirs, checked_at) VALUES(?,?,?,?)",
+            arrayOf<Any>(pubkey, address, if (theirs) 1 else 0, at),
+        )
+    }
+
     /** Notes that a lightning address couldn't be asked: what was known stays, and it's asked again in an hour. */
     fun retryProvider(pubkey: String, now: Long) {
         writableDatabase.execSQL(
@@ -675,55 +696,63 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         )
     }
 
-    /** Your notifications, newest first, leaving out muted people. */
-    fun alerts(me: String, muted: Set<String>, limit: Int): List<Alert> {
-        val out = ArrayList<Alert>()
-        val zaps = HashMap<String, Triple<String, Long, String>>()
-        readableDatabase.rawQuery(
-            """SELECT z.receipt, z.sender, z.msats, z.comment FROM zaps z JOIN providers p
-               ON p.pubkey=z.recipient AND p.nostr_pubkey=z.provider WHERE z.recipient=?""",
-            arrayOf(me),
-        ).use { while (it.moveToNext()) zaps[it.getString(0)] = Triple(it.getString(1), it.getLong(2), it.getString(3)) }
-        events(
+    /**
+     * Your notifications, newest first, leaving out muted people. With [unreadSince], only those from
+     * after it that haven't been opened. What they're about is looked up for all of them at once, as
+     * this runs whenever something is stored.
+     */
+    fun alerts(me: String, muted: Set<String>, limit: Int, unreadSince: Long? = null): List<Alert> {
+        // Written into the query, as it can hold more people than a query takes arguments. Only keys get in.
+        val unmuted = muted.filter(Hex::isKey).let { if (it.isEmpty()) "" else it.joinToString("','", " AND pubkey NOT IN ('", "')") }
+        val unread = if (unreadSince == null) "" else " AND created_at > $unreadSince AND id NOT IN (SELECT key FROM reads)"
+        val found = events(
             """SELECT $COLUMNS FROM events WHERE id IN (SELECT id FROM refs WHERE name='p' AND value=?)
-               AND pubkey != ? ORDER BY created_at DESC LIMIT ?""",
+               AND pubkey != ?$unmuted$unread ORDER BY created_at DESC LIMIT ?""",
             arrayOf(me, me, limit.toString()),
-        ) { e ->
-            if (e.kind == Kind.ZAP_RECEIPT) {
-                zaps[e.id]?.let { (sender, msats, comment) ->
-                    if (sender !in muted) out += Alert(e, sender, msats, comment, me)
-                }
-            } else if (e.pubkey !in muted) {
-                out += Alert(e, e.pubkey, 0, "", me)
-            }
-        }
-        return out.map {
-            val quoted = it.event.tags.filter { tag -> tag.size > 1 && tag[0] == "q" }
-            it.copy(
-                post = subject(it.event),
-                rootAuthor = threadRef(it.event).root?.let(::event)?.pubkey,
-                quotesMe = quoted.any { tag -> tag.getOrNull(3) == me || event(tag[1])?.pubkey == me || tag[1].split(':').getOrNull(1) == me },
+        )
+        if (found.isEmpty()) return emptyList()
+        val zaps = if (found.any { it.kind == Kind.ZAP_RECEIPT }) zapsTo(me) else emptyMap()
+        val posts = eventsById(found.flatMap(::relatedIds).filter(Hex::isKey).toSet()).associateBy { it.id }
+        return found.mapNotNull { e ->
+            val zap = zaps[e.id]
+            if (e.kind == Kind.ZAP_RECEIPT && (zap == null || zap.first in muted)) return@mapNotNull null
+            val quoted = e.tags.filter { tag -> tag.size > 1 && tag[0] == "q" }
+            Alert(
+                e, zap?.first ?: e.pubkey, zap?.second ?: 0, zap?.third.orEmpty(), me,
+                post = subjectId(e)?.let(posts::get) ?: subjectByAddress(e),
+                rootAuthor = threadRef(e).root?.let(posts::get)?.pubkey,
+                quotesMe = quoted.any { tag -> tag.getOrNull(3) == me || posts[tag[1]]?.pubkey == me || tag[1].split(':').getOrNull(1) == me },
             )
         }
     }
 
-    /** The post a reply answers, or a reaction, boost or zap is for, if it's stored. */
-    fun subject(e: Event): Event? {
-        val id = when (e.kind) {
-            Kind.REACTION, Kind.REPOST, Kind.GENERIC_REPOST, Kind.ZAP_RECEIPT -> e.tags.values("e").lastOrNull()
-            else -> threadRef(e).parent
-        }
-        return id?.let(::event) ?: parentAddresses(e).firstNotNullOfOrNull { named ->
-            named.split(':', limit = 3).takeIf { it.size == 3 }?.let { (kind, author, d) -> kind.toIntOrNull()?.let { address(it, author, d) } }
-        }
+    /** Checked zaps to someone, by receipt: who sent it, how much, and what they wrote. */
+    private fun zapsTo(pubkey: String): Map<String, Triple<String, Long, String>> {
+        val out = HashMap<String, Triple<String, Long, String>>()
+        readableDatabase.rawQuery(
+            """SELECT z.receipt, z.sender, z.msats, z.comment FROM zaps z JOIN providers p
+               ON p.pubkey=z.recipient AND p.nostr_pubkey=z.provider WHERE z.recipient=?""",
+            arrayOf(pubkey),
+        ).use { while (it.moveToNext()) out[it.getString(0)] = Triple(it.getString(1), it.getLong(2), it.getString(3)) }
+        return out
     }
 
-    /** When the newest notification arrived, for the unread dot. */
-    fun newestAlertTime(me: String): Long =
-        readableDatabase.rawQuery(
-            "SELECT MAX(created_at) FROM events WHERE id IN (SELECT id FROM refs WHERE name='p' AND value=?) AND pubkey != ?",
-            arrayOf(me, me),
-        ).use { if (it.moveToFirst()) it.getLong(0) else 0 }
+    /** The posts a notification is about: what it answers, its thread's start, and any it quotes. */
+    private fun relatedIds(e: Event): List<String> = listOfNotNull(subjectId(e), threadRef(e).root) + e.tags.values("q")
+
+    /** The id of the post a reply answers, or a reaction, boost or zap is for. */
+    private fun subjectId(e: Event): String? = when (e.kind) {
+        Kind.REACTION, Kind.REPOST, Kind.GENERIC_REPOST, Kind.ZAP_RECEIPT -> e.tags.values("e").lastOrNull()
+        else -> threadRef(e).parent
+    }
+
+    /** The post an event is about by its address, for ones whose id has changed since. */
+    private fun subjectByAddress(e: Event): Event? = parentAddresses(e).firstNotNullOfOrNull { named ->
+        named.split(':', limit = 3).takeIf { it.size == 3 }?.let { (kind, author, d) -> kind.toIntOrNull()?.let { address(it, author, d) } }
+    }
+
+    /** The post a reply answers, or a reaction, boost or zap is for, if it's stored. */
+    fun subject(e: Event): Event? = subjectId(e)?.let(::event) ?: subjectByAddress(e)
 
     /** What has been opened: note ids for alerts, and "room:" keys up to a time for conversations. */
     fun markRead(key: String, at: Long) {
@@ -731,15 +760,6 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
             "INSERT OR REPLACE INTO reads(key, at) VALUES(?, MAX(?, COALESCE((SELECT at FROM reads WHERE key=?), 0)))",
             arrayOf<Any>(key, at, key),
         )
-    }
-
-    /** The notifications already seen. */
-    fun readAlerts(): Set<String> {
-        val out = HashSet<String>()
-        readableDatabase.rawQuery("SELECT key FROM reads WHERE key NOT LIKE 'room:%'", null).use {
-            while (it.moveToNext()) out += it.getString(0)
-        }
-        return out
     }
 
     /** Forgets what was read: in conversations, or in notifications. */
@@ -981,6 +1001,32 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
     }
 
     /**
+     * Keeps what replaces itself bounded too: past the newest [keep] stored, profiles, lists and
+     * articles by people you don't follow go, longest stored first. They're fetched again if needed.
+     * Yours, those by [spare], like the people you chat with, and [saved] posts stay.
+     */
+    fun pruneStrangers(me: String?, keep: Int, spare: Collection<String> = emptyList(), saved: Collection<String> = emptyList()) {
+        /** A condition leaving out these keys. They're written into the query, so only real ones get in. */
+        fun without(column: String, keys: Collection<String>) =
+            keys.filter(Hex::isKey).let { if (it.isEmpty()) "" else it.joinToString("','", " AND $column NOT IN ('", "')") }
+        val stranger = "(kind IN (0, 3) OR kind >= 10000) AND pubkey != ? AND pubkey NOT IN (SELECT pubkey FROM follows)" +
+            without("pubkey", spare) + without("id", saved)
+        val db = writableDatabase
+        // Rows are numbered as they're stored, so the number says how long ago that was.
+        val last = db.rawQuery("SELECT rowid FROM events WHERE $stranger ORDER BY rowid DESC LIMIT 1 OFFSET ?", arrayOf(me ?: "", keep.toString()))
+            .use { if (it.moveToFirst()) it.getLong(0) else return }
+        val args = arrayOf(me ?: "", last.toString())
+        db.beginTransaction()
+        try {
+            db.execSQL("DELETE FROM refs WHERE id IN (SELECT id FROM events WHERE $stranger AND rowid <= ?)", args)
+            db.execSQL("DELETE FROM events WHERE $stranger AND rowid <= ?", args)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
      * Gives space back to the phone. Android's SQLite already trims the file as rows are deleted
      * (auto-vacuum), so this is a safety net: when at least [minFree] bytes still sit unused inside
      * the file, it's rebuilt without them (VACUUM). Returns how many bytes that saved, or 0 when it
@@ -1011,7 +1057,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
     fun clearAll() {
         writableDatabase.execSQL("DELETE FROM reads")
         val db = writableDatabase
-        for (table in listOf("refs", "zaps", "providers", "dms", "dm_reactions", "room_subjects", "wraps", "follows", "trusted", "outbox", "events")) db.delete(table, null, null)
+        for (table in listOf("refs", "zaps", "providers", "dms", "dm_reactions", "room_subjects", "wraps", "follows", "trusted", "outbox", "addresses", "events")) db.delete(table, null, null)
         db.execSQL("INSERT INTO notes_fts(notes_fts) VALUES('rebuild')")
     }
 

@@ -17,6 +17,7 @@ import app.struthio.nostr.core.Negentropy
 import app.struthio.nostr.core.Signer
 import app.struthio.nostr.core.nowSeconds
 import app.struthio.nostr.core.quoteJson
+import app.struthio.nostr.core.words
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -109,7 +110,8 @@ data class PublishResult(val ok: Boolean, val message: String, val retryable: Bo
         /** Answers that mean "not now" rather than "no": trying again later may work (NIP-01). */
         fun meansLater(message: String) =
             message.startsWith("rate-limited:") || message.startsWith("error:") || message == RESTING
-        const val RESTING = "relay is unavailable for now"
+        /** What a post to a relay left alone for now gets for an answer. */
+        val RESTING get() = words("This relay is unavailable for now.")
     }
 }
 
@@ -378,8 +380,8 @@ class RelayPool(
                 answer.complete(
                     PublishResult(
                         false,
-                        if (silent) "No relay answered in time. Check your connection and try again." else
-                            pending.values.first().getCompleted().message.ifBlank { "No relay accepted this." },
+                        if (silent) words("No relay answered in time. Check your connection and try again.") else
+                            pending.values.first().getCompleted().message.ifBlank { words("No relay accepted this.") },
                         retryable = later,
                         maybeSent = pending.values.any { !it.isCompleted || it.getCompleted().maybeSent },
                     ),

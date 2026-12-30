@@ -884,7 +884,7 @@ fun linkedText(parts: List<Part>, emoji: Map<String, String>): AnnotatedString {
                     }
                     is Entity.Note -> withLink(LinkAnnotation.Clickable("note", linkStyle) {
                         nav.push(Screen.Thread(entity.id, entity.relays, entity.author))
-                    }) { append("note") }
+                    }) { append(str(R.string.link_to_a_note)) }
                     is Entity.Address -> withLink(LinkAnnotation.Clickable("note", linkStyle) {
                         core.scope.launch {
                             val found = core.fetchAddress(entity.kind, entity.author, entity.identifier, entity.relays)
@@ -892,7 +892,7 @@ fun linkedText(parts: List<Part>, emoji: Map<String, String>): AnnotatedString {
                                 if (found != null) nav.push(screenFor(found)) else nav.say(str(R.string.couldn_t_find_that_post))
                             }
                         }
-                    }) { append("post") }
+                    }) { append(str(R.string.link_to_a_post)) }
                     else -> append(part.raw.take(24) + "…")
                 }
             }
