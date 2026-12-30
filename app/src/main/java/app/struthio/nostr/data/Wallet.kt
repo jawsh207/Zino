@@ -20,6 +20,7 @@ import app.struthio.nostr.core.normalizeRelay
 import app.struthio.nostr.core.nowSeconds
 import app.struthio.nostr.core.nwcRequestJson
 import app.struthio.nostr.core.bolt11Msats
+import app.struthio.nostr.core.parseInvoice
 import app.struthio.nostr.net.AppLog
 import app.struthio.nostr.net.Http
 import app.struthio.nostr.net.Subscription
@@ -53,8 +54,15 @@ class Wallet(private val core: Core) {
         private const val LISTEN_MS = 3_000L
         private const val RESEND_MS = 10_000L
 
+        private const val PAY = "pay_invoice"
+        private const val LOOKUP = "lookup_invoice"
+        private const val LOOKUP_MS = 15_000L
+
+        /** How wallets word their refusal to pay an invoice twice. NIP-47 has no code for it. */
+        private val ALREADY_PAID = Regex("already.{0,12}paid", RegexOption.IGNORE_CASE)
+
         /** Asking these twice does no harm, so an unanswered request is sent again. */
-        private val REPEATABLE = setOf("get_balance", "list_transactions", "get_info", "get_budget", "lookup_invoice")
+        private val REPEATABLE = setOf("get_balance", "list_transactions", "get_info", "get_budget", LOOKUP)
 
         /** For connections saved before methods were kept; the next answer from the wallet corrects it. */
         private val ASSUMED_METHODS = setOf("pay_invoice", "get_balance", "make_invoice", "list_transactions")
@@ -206,15 +214,19 @@ class Wallet(private val core: Core) {
                 val request = c.signer.signNow(Draft(c.signer.pubkey, nowSeconds(), Kind.NWC_REQUEST, tags, content))
                 waiting[request.id] = answer
                 ids += request.id
+                val wasOnline = core.pool.online.value
                 // Returns at the first relay that takes it, so waiting on a silent relay doesn't eat into the answer time.
                 val sent = core.pool.publishFirst(request, c.relays)
                 AppLog.add("wallet $method #$attempt: " + if (sent.ok) "taken by a relay" else "refused: ${sent.message}")
                 val left = timeoutMs - (System.currentTimeMillis() - started)
                 if (left <= 0) break
-                if (!sent.ok) {
+                // A payment never goes twice on its own. When it may have reached the relay after all,
+                // its answer is waited for like any other, as the wallet may be paying right now.
+                val gone = sent.ok || (sent.maybeSent && (wasOnline || core.pool.online.value))
+                if (!gone && method !in REPEATABLE) throw UserError(str(R.string.the_wallet_relay_did_not_take))
+                if (!sent.ok && method in REPEATABLE) {
                     // A lookup that couldn't go out, as when the phone is between Wi-Fi and mobile data,
-                    // waits for a network and goes again. A payment never goes twice on its own.
-                    if (method !in REPEATABLE) throw UserError(str(R.string.the_wallet_relay_did_not_take))
+                    // waits for a network and goes again.
                     if (!core.pool.online.value) withTimeoutOrNull(left) { core.pool.online.first { it } }
                     if (System.currentTimeMillis() - started >= timeoutMs) break
                     delay(3_000)
@@ -226,6 +238,7 @@ class Wallet(private val core: Core) {
             }
             val elapsed = (System.currentTimeMillis() - started) / 1000
             AppLog.add("wallet $method: " + if (response == null) "no answer in ${elapsed}s" else "answered after ${elapsed}s")
+            if (response == null && method == PAY) throw PaymentUnknown(str(R.string.the_payment_may_have_been_sent))
             if (response == null) throw UserError(str(R.string.the_wallet_did_not_respond))
             response.optJSONObject("error")?.let { throw UserError(it.optString("message").ifEmpty { it.optString("code") }) }
             return response.optJSONObject("result") ?: JSONObject()
@@ -274,10 +287,69 @@ class Wallet(private val core: Core) {
         }
     }
 
-    /** Pays a lightning invoice, then updates the balance. */
+    /**
+     * Pays a lightning invoice, then updates the balance. If the wallet doesn't say how it went, it's
+     * asked, and [PaymentUnknown] is thrown when even that doesn't settle it.
+     */
     suspend fun pay(invoice: String) {
-        call("pay_invoice", JSONObject().put("invoice", invoice.removePrefix("lightning:")), 60_000)
+        val text = invoice.removePrefix("lightning:")
+        try {
+            call(PAY, JSONObject().put("invoice", text), 60_000)
+        } catch (e: PaymentUnknown) {
+            when (wasPaid(text)) {
+                true -> Unit
+                false -> throw UserError(str(R.string.the_payment_did_not_go_through))
+                null -> throw e
+            }
+        }
         runCatching { refresh() }
+    }
+
+    /** Whether an invoice was paid, according to the wallet; null if it can't say. */
+    private suspend fun wasPaid(invoice: String): Boolean? {
+        if (!supports(LOOKUP)) return null
+        val found = try {
+            call(LOOKUP, JSONObject().put("invoice", invoice), LOOKUP_MS)
+        } catch (_: UserError) {
+            return null
+        }
+        return when {
+            found.optString("state") == "settled" || found.optLong("settled_at") > 0 -> true
+            found.optString("state") == "failed" -> false
+            else -> null
+        }
+    }
+
+    /** Invoices whose payment may or may not have gone through, by what they were for. */
+    private val unsure = ConcurrentHashMap<String, String>()
+
+    /**
+     * The invoice an earlier try at paying for [purpose] left open, while it's still valid. Paying the
+     * same one again is safe, as an invoice can only be paid once; a new one could pay twice.
+     */
+    fun openInvoice(purpose: String): String? =
+        unsure[purpose]?.takeIf { (parseInvoice(it)?.expiresAt ?: 0L) > nowSeconds() }
+
+    /** Pays [invoice] for [purpose], unless an earlier try for the same thing turns out to have worked. */
+    suspend fun payFor(purpose: String, invoice: String) {
+        val earlier = unsure[purpose]
+        if (earlier != null && wasPaid(earlier) == true) {
+            unsure.remove(purpose)
+            return
+        }
+        // Noted before paying, so leaving the screen halfway doesn't lose track of it.
+        unsure[purpose] = invoice
+        try {
+            pay(invoice)
+        } catch (e: PaymentUnknown) {
+            throw e
+        } catch (e: UserError) {
+            unsure.remove(purpose)
+            // The earlier try did work: the wallet won't pay the same invoice again.
+            if (earlier == invoice && ALREADY_PAID.containsMatchIn(e.message.orEmpty())) return
+            throw e
+        }
+        unsure.remove(purpose)
     }
 
     /**
@@ -297,13 +369,15 @@ class Wallet(private val core: Core) {
         if (text.contains('@')) {
             val at = text.lastIndexOf('@')
             val amount = sats ?: throw UserError(str(R.string.enter_an_amount))
-            val o = Http.json("https://${text.substring(at + 1)}/.well-known/lnurlp/${text.substring(0, at)}")
             val msats = amount * 1000
+            val purpose = "${text.lowercase()}|$msats"
+            openInvoice(purpose)?.let { return payFor(purpose, it) }
+            val o = Http.json("https://${text.substring(at + 1)}/.well-known/lnurlp/${text.substring(0, at)}")
             val callback = o.getString("callback")
             val separator = if (callback.contains('?')) '&' else '?'
             val invoice = Http.json("$callback${separator}amount=$msats").optString("pr")
             if (bolt11Msats(invoice) != msats) throw UserError(str(R.string.the_invoice_amount_does_not_match))
-            pay(invoice)
+            payFor(purpose, invoice)
         } else {
             pay(text)
         }

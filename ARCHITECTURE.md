@@ -177,7 +177,9 @@ Password-protected key backups (NIP-49, `ncryptsec`) are in `core/KeyBackup.kt`.
 
 The wallet uses Nostr Wallet Connect (NIP-47) and lives in `data/Wallet.kt` and `ui/Wallet.kt`. Zino holds no money. It sends encrypted requests to your own wallet over relays.
 
-A zap (NIP-57) works like this: `Core.zap` gets an invoice from the recipient's lightning address (`net/Lnurl.kt`), then pays it through the wallet. A post with zap splits gets one invoice per person, each for their share. If no wallet is connected, the invoice opens in a wallet app instead.
+A zap (NIP-57) works like this: `Core.zap` gets an invoice from the recipient's lightning address (`net/Lnurl.kt`), then pays it through the wallet. A post with zap splits gets one invoice per person, each for their share. If no wallet is connected, the invoice opens in a wallet app instead; a split zap lists its invoices, to open one at a time.
+
+A wallet can stay silent after a payment was sent. Zino then asks it (`lookup_invoice`), and if that doesn't settle it, says the payment may have gone through. Trying the same zap or lightning address again uses the same invoice while it's valid (`Wallet.payFor`), as an invoice can only be paid once, and a split zap that stopped halfway pays only the shares left.
 
 An invoice can also go out in a post or reply. `InvoiceSheet` in `ui/Invoice.kt` asks the wallet for one that lasts a week (NIP-47 `make_invoice`), or takes one pasted from another app. It's added to the end of the text, where Zino and other apps show it as an invoice.
 

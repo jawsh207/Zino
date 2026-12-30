@@ -183,4 +183,17 @@ class CoreTest {
         core.refuseOldFormat(bob.signNow(Draft(bob.pubkey, nowSeconds(), Kind.MUTES, emptyList(), "")), why)
         core.refuseOldFormat(null, why)
     }
+
+    @Test
+    fun aMessageFromTheFutureDoesNotHideLaterOnes() = runBlocking {
+        core.signer.value = bob
+        val future = nowSeconds() + 10 * 365 * 86400L
+        val rumor = Draft(alice.pubkey, future, Kind.DM, listOf(listOf("p", bob.pubkey)), "hi from later")
+        val seal = alice.signNow(Draft(alice.pubkey, nowSeconds(), Kind.SEAL, emptyList(), alice.nip44Encrypt(rumor.toJson(), bob.pubkey)))
+        val outer = LocalSigner(Keys.generate())
+        val wrap = outer.signNow(Draft(outer.pubkey, future, Kind.GIFT_WRAP, listOf(listOf("p", bob.pubkey)), outer.nip44Encrypt(seal.toJson(), bob.pubkey)))
+        assertEquals(alice.pubkey, core.receiveWrap(wrap))
+        assertTrue(core.store.messages(room, 10).single().createdAt <= nowSeconds())
+        assertTrue(core.prefs.getLong("dm_since", 0L) <= nowSeconds())
+    }
 }

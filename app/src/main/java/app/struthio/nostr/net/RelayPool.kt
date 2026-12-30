@@ -98,8 +98,11 @@ class Subscription internal constructor(
     }
 }
 
-/** A relay's answer to a post: accepted or not, and its message. */
-data class PublishResult(val ok: Boolean, val message: String, val retryable: Boolean = false) {
+/**
+ * A relay's answer to a post: accepted or not, and its message. [maybeSent] is true when it wasn't
+ * accepted but may have arrived all the same, as when the connection dropped before the answer.
+ */
+data class PublishResult(val ok: Boolean, val message: String, val retryable: Boolean = false, val maybeSent: Boolean = false) {
     companion object {
         /** Answers that mean "not now" rather than "no": trying again later may work (NIP-01). */
         fun meansLater(message: String) =
@@ -375,6 +378,7 @@ class RelayPool(
                         if (silent) "No relay answered in time. Check your connection and try again." else
                             pending.values.first().getCompleted().message.ifBlank { "No relay accepted this." },
                         retryable = later,
+                        maybeSent = pending.values.any { !it.isCompleted || it.getCompleted().maybeSent },
                     ),
                 )
             }
@@ -811,7 +815,9 @@ class RelayPool(
             val retry: Boolean
             val waiting: List<(Long?) -> Unit>
             val syncing: List<(String?) -> Unit>
+            val wasOpen: Boolean
             synchronized(lock) {
+                wasOpen = open
                 waiting = counts.values.map { it.second }
                 counts.clear()
                 syncing = negs.values.map { it.second }
@@ -848,7 +854,7 @@ class RelayPool(
                 val wait = minOf(MAX_BACKOFF_S, 2L shl minOf(failures, 8)) * 1000 + (0L until 1000L).random()
                 if (!lasted && failures >= 2) failedUntil = now + wait
                 // A try that failed before connecting isn't repeated straight away by the next request.
-                if (!open && error != null && !offline && !replaced) nextDialAt = now + MIN_REDIAL_MS
+                if (!wasOpen && error != null && !offline && !replaced) nextDialAt = now + MIN_REDIAL_MS
                 val message = error?.message.orEmpty()
                 // An HTTP answer, even an error, means the relay's server was reached: a new network
                 // won't help, so its pause goes where a network change leaves it alone.
@@ -891,7 +897,7 @@ class RelayPool(
                 }
             }
             // A dropped connection is "not now": the post can go once the relay is back.
-            failed.forEach { it.result.complete(PublishResult(false, error?.message ?: "connection closed", retryable = true)) }
+            failed.forEach { it.result.complete(PublishResult(false, error?.message ?: "connection closed", retryable = true, maybeSent = wasOpen)) }
             if (!offline && !replaced) current.forEach { it.onDone(url, false) }
             waiting.forEach { it(null) }
             syncing.forEach { it(null) }

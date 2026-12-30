@@ -297,4 +297,17 @@ class PublishRetryTest {
         assertTrue(pool.publishFirst(note(), setOf(relay.url), timeoutMs = 3000).ok)
         relay.close()
     }
+
+    @Test
+    fun aPostThatMayHaveArrivedSaysSo() = runBlocking {
+        val silent = FakeRelay()
+        assertTrue(pool.publishFirst(note(), setOf(silent.url), timeoutMs = 1500).maybeSent)
+        silent.close()
+        val refusing = answering(false, "blocked: no")
+        assertFalse(pool.publishFirst(note(), setOf(refusing.url), timeoutMs = 3000).maybeSent)
+        refusing.close()
+        // Never connected, so it can't have gone out.
+        val closedPort = ServerSocket(0).run { close(); localPort }
+        assertFalse(pool.publishFirst(note(), setOf("ws://127.0.0.1:$closedPort"), timeoutMs = 1500).maybeSent)
+    }
 }

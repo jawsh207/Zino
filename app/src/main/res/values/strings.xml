@@ -49,6 +49,8 @@
     <string name="cancel">Cancel</string>
     <string name="cancel_reply">Cancel reply</string>
     <string name="change_status">Change status</string>
+    <string name="opened_in_your_wallet_app">Opened in your wallet app. Pay there to send the zap.</string>
+    <string name="pay_share_x_of_x">Pay share %1$s of %2$s · %3$s</string>
     <string name="replies_to_other_people">Replies to other people</string>
     <string name="replies_to_other_people_summary">Notifies you when someone answers another person in a thread you\'re in, or only tags you. Replies to you, mentions and quotes always show</string>
     <string name="check_for_activity">Check for activity</string>
@@ -245,7 +247,10 @@
     <string name="play_on_x">Play on %1$s</string>
     <string name="play_video">Play video</string>
     <string name="pause_video">Pause video</string>
+    <string name="the_payment_did_not_go_through">The payment did not go through.</string>
+    <string name="the_payment_may_have_been_sent">Your wallet hasn\'t confirmed this payment. It may have gone through, so check your wallet before paying again.</string>
     <string name="this_list_uses_an_old_format">This list has private entries in an old format, so Zino will not change it. Save it again in an app that uses the new format first.</string>
+    <string name="this_zap_is_split">This zap is split between several people, and each share has its own invoice. Pay them one at a time.</string>
     <string name="video_back">Back 10 seconds</string>
     <string name="video_forward">Forward 10 seconds</string>
     <string name="plays_youtube_peertube_invidious_piped_and">Plays YouTube, PeerTube, Invidious, Piped and similar videos in notes. Nothing loads until you tap play, then that site can see your IP address and what you watch</string>
@@ -293,6 +298,7 @@
     <string name="replies_boosts_reactions_and_zaps_show">Replies, boosts, reactions and zaps show up here.</string>
     <string name="reply">Reply</string>
     <string name="reply_to_the_opened_note_instead">Reply to the opened note instead</string>
+    <string name="x_of_x_shares_were_paid">%1$s of %2$s shares were paid. Zapping again pays only the rest. %3$s</string>
     <string name="x_replied_to_you">%1$s replied to you</string>
     <string name="x_replied_in_your_thread">%1$s replied in your thread</string>
     <string name="x_mentioned_you">%1$s mentioned you</string>

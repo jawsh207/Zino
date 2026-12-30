@@ -376,4 +376,14 @@ class StoreTest {
         insert(event(bob, Kind.REACTION, 100, "+", listOf(listOf("e", "nonsense"), listOf("p", alice.pubkey))))
         assertNull(store.alerts(alice.pubkey, emptySet(), 10).single().target)
     }
+
+    @Test
+    fun pruningKeepsPrivateBookmarks() {
+        val saved = event(bob, Kind.NOTE, 100, "saved")
+        val other = event(bob, Kind.NOTE, 101, "other")
+        insert(saved, other, event(bob, Kind.NOTE, 200, "a"), event(bob, Kind.NOTE, 201, "b"), event(bob, Kind.NOTE, 202, "c"))
+        store.prune(alice.pubkey, keep = 2, saved = listOf(saved.id))
+        assertNotNull(store.event(saved.id))
+        assertNull(store.event(other.id))
+    }
 }

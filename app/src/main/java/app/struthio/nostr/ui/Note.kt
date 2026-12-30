@@ -7,6 +7,10 @@
 package app.struthio.nostr.ui
 
 import app.struthio.nostr.str
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.rounded.Check
+import app.struthio.nostr.core.bolt11Msats
+import app.struthio.nostr.core.formatSats
 import app.struthio.nostr.R
 import android.content.Intent
 import android.net.Uri
@@ -772,9 +776,34 @@ fun ZapSheet(event: Event?, recipient: String, onDismiss: () -> Unit) {
     var amount by remember { mutableStateOf(core.zapDefault().toString()) }
     var comment by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    // Without a connected wallet, a split zap has an invoice for each person, to pay in another app.
+    var invoices by remember { mutableStateOf(emptyList<String>()) }
+    var opened by remember { mutableStateOf(emptySet<Int>()) }
+
+    /** Opens an invoice in the phone's wallet app. */
+    fun open(invoice: String) = context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("lightning:$invoice")))
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(str(R.string.zap_x, core.displayName(recipient)), style = MaterialTheme.typography.titleLarge)
+            if (invoices.isNotEmpty()) {
+                Text(str(R.string.this_zap_is_split), style = MaterialTheme.typography.bodyMedium)
+                invoices.forEachIndexed { index, invoice ->
+                    FilledTonalButton(
+                        onClick = {
+                            scope.act(nav) {
+                                open(invoice)
+                                opened = opened + index
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (index in opened) Icon(Icons.Rounded.Check, null, Modifier.padding(end = 8.dp))
+                        Text(str(R.string.pay_share_x_of_x, index + 1, invoices.size, formatSats(bolt11Msats(invoice) ?: 0L)))
+                    }
+                }
+                return@Column
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(21L, 100L, 500L, 1000L, 5000L).forEach { value ->
                     FilterChip(amount == value.toString(), { amount = value.toString() }, { Text(compact(value)) })
@@ -797,11 +826,13 @@ fun ZapSheet(event: Event?, recipient: String, onDismiss: () -> Unit) {
                     scope.act(nav) {
                         try {
                             core.setZapDefault(sats)
-                            val invoices = core.zap(event, recipient.takeIf { event == null }, sats, comment)
-                            invoices.firstOrNull()?.let { invoice ->
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("lightning:$invoice")))
+                            val toPay = core.zap(event, recipient.takeIf { event == null }, sats, comment)
+                            if (toPay.size > 1) {
+                                invoices = toPay
+                                return@act
                             }
-                            nav.say(str(R.string.zap_sent))
+                            toPay.forEach(::open)
+                            nav.say(str(if (toPay.isEmpty()) R.string.zap_sent else R.string.opened_in_your_wallet_app))
                             onDismiss()
                         } finally {
                             busy = false

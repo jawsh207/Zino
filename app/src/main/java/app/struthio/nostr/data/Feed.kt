@@ -241,6 +241,8 @@ class Feed(private val core: Core, private val source: FeedSource) {
     private fun add(event: Event) {
         if (core.hides(event)) return
         if (event.isExpired()) return
+        // A post from the future would sit on top for good, and make the feed ask only for later ones.
+        if (event.createdAt > nowSeconds() + CLOCK_SLACK_S) return
         val keepsReplies = source is FeedSource.Author || source is FeedSource.Search || source == FeedSource.Bookmarks
         if (!keepsReplies && threadRef(event).root != null) return
         if (filtered && event.pubkey !in core.trustedNow()) return
@@ -371,6 +373,8 @@ class Feed(private val core: Core, private val source: FeedSource) {
 
     private companion object {
         const val PAGE = 50
+        /** How far ahead of ours another phone's clock may run. */
+        const val CLOCK_SLACK_S = 15 * 60L
         const val FIRST_ANSWER_MS = 10_000L
         const val TRENDING_KEY = "trending_ids"
     }

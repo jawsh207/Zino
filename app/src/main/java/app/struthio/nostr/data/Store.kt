@@ -935,24 +935,26 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
 
     /**
      * Keeps the cache bounded. Past the newest [keep] events, ordinary events are dropped: posts,
-     * pictures, videos, reactions, boosts and zap receipts. Your own events, your bookmarks,
+     * pictures, videos, reactions, boosts and zap receipts. Your own events, your bookmarks ([saved],
+     * as private ones can't be read here, and public ones),
      * deletions, and profiles and lists (which replace themselves) always stay. Posts by people you
      * follow stay for [followDays] days, then go too, so the cache can't grow without end.
      */
-    fun prune(me: String?, keep: Int, followDays: Int = 90) {
+    fun prune(me: String?, keep: Int, followDays: Int = 90, saved: Collection<String> = emptyList()) {
         val db = writableDatabase
         val cutoff = db.rawQuery(
             "SELECT created_at FROM events ORDER BY created_at DESC LIMIT 1 OFFSET ?",
             arrayOf(keep.toString()),
         ).use { if (it.moveToFirst()) it.getLong(0) else return }
         val followCutoff = minOf(cutoff, System.currentTimeMillis() / 1000 - followDays * 86400L)
-        val bookmarks = me?.let { latest(it, Kind.BOOKMARKS) }?.tags?.values("e")?.filter(Hex::isKey)?.take(500).orEmpty()
-        val keepMarks = if (bookmarks.isEmpty()) "" else "AND id NOT IN (${bookmarks.joinToString(",") { "?" }})"
+        // Written into the query, as there can be more than a query takes arguments. Only ids get in.
+        val bookmarks = (me?.let { latest(it, Kind.BOOKMARKS) }?.tags?.values("e").orEmpty() + saved).filter(Hex::isKey)
+        val keepMarks = if (bookmarks.isEmpty()) "" else bookmarks.joinToString("','", "AND id NOT IN ('", "')")
         // Regular events only: kinds 0 and 3 replace themselves, and deletions must stay to keep
         // deleted posts from coming back.
         val condition = """created_at < ? AND kind < 10000 AND kind NOT IN (0, 3, 5) AND pubkey != ? $keepMarks
             AND (created_at < ? OR pubkey NOT IN (SELECT pubkey FROM follows))"""
-        val args = (listOf(cutoff.toString(), me ?: "") + bookmarks + followCutoff.toString()).toTypedArray()
+        val args = arrayOf(cutoff.toString(), me ?: "", followCutoff.toString())
         db.beginTransaction()
         try {
             db.execSQL("DELETE FROM notes_fts WHERE docid IN (SELECT rowid FROM events WHERE kind=1 AND $condition)", args)
