@@ -333,16 +333,15 @@ fun NoteBody(event: Event, detail: Boolean = false, inQuote: Boolean = false) {
 }
 
 /**
- * An event of a kind Zino doesn't draw: its title or name if it has one, its `alt` description
- * (NIP-31), summary or the start of its content, and a button to open it in an app that can (NIP-89).
+ * An event of a kind Zino doesn't draw: its title or name if it has one, its summary and the start
+ * of its content, and a button to open it in an app that can (NIP-89).
  */
 @Composable
 private fun OtherKind(event: Event, inQuote: Boolean) {
     var choosing by remember(event.id) { mutableStateOf(false) }
     val title = labelOf(event)
-    val about = event.tags.value("alt")?.takeIf { it.isNotBlank() }
-        ?: listOfNotNull(event.tags.value("summary"), event.content.takeUnless { it.trimStart().startsWith("{") })
-            .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n\n").takeIf { it.isNotEmpty() }
+    val about = listOfNotNull(event.tags.value("summary"), event.content.takeUnless { it.trimStart().startsWith("{") })
+        .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n\n").takeIf { it.isNotEmpty() }
         ?: str(R.string.a_kind_x_event, event.kind)
     if (title != null) {
         Text(

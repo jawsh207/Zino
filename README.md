@@ -89,7 +89,7 @@ Zino implements the current form of each specification and writes no deprecated 
 | A3 | Payment addresses on profiles, opened in another app or copied |
 | B7 | Blossom uploads and media server lists |
 
-Not used on purpose: NIP-04, NIP-06, NIP-08, NIP-26, NIP-96 and relay lists inside kind 3.
+Not used on purpose: NIP-04, NIP-06, NIP-08, NIP-26, NIP-31, NIP-96 and relay lists inside kind 3.
 
 ## Staying small
 

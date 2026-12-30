@@ -1571,7 +1571,8 @@ class Core(
         }
         val tags = current?.tags.orEmpty().filterNot { it.size >= 2 && it[0] == "p" && it[1] == pubkey }
         val next: Tags = if (follow) tags + listOf(listOf("p", pubkey)) else tags
-        publish(Draft(me, nowSeconds(), Kind.FOLLOWS, next, current?.content ?: ""))
+        // Old content is dropped, not copied: some apps kept a relay list there, which NIP-24 deprecates.
+        publish(Draft(me, nowSeconds(), Kind.FOLLOWS, next, ""))
         Unit
     }
 
