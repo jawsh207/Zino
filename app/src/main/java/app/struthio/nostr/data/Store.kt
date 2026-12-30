@@ -26,6 +26,7 @@ import app.struthio.nostr.core.fileFromJson
 import app.struthio.nostr.core.fileToJson
 import app.struthio.nostr.core.formatSats
 import app.struthio.nostr.core.glimpseOf
+import app.struthio.nostr.core.isSensitive
 import app.struthio.nostr.core.namesPerson
 import app.struthio.nostr.core.parentAddresses
 import app.struthio.nostr.core.parseTags
@@ -149,11 +150,13 @@ data class Alert(
         Tie.THREAD -> str(R.string.x_replied_in_a_thread_you_re_in, name)
     }
 
-    /** A few words of your post this is about. */
-    val about: String? get() = post?.takeIf { it.pubkey == me }?.let(::glimpseOf)
+    /** A few words of your post this is about, unless you marked it sensitive. */
+    val about: String?
+        get() = post?.takeIf { it.pubkey == me }?.let { if (isSensitive(it)) str(R.string.sensitive_content) else glimpseOf(it) }
 
+    /** What they wrote. A post marked sensitive only says so, as a notification can be seen by anyone near the phone. */
     val detail: String
-        get() = when (event.kind) {
+        get() = if (isSensitive(event)) str(R.string.sensitive_content) else when (event.kind) {
             Kind.REACTION, Kind.REPOST, Kind.GENERIC_REPOST -> ""
             Kind.ZAP_RECEIPT -> summarizeInvoices(comment)
             // A voice reply's content is only the recording's address.

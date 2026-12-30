@@ -206,7 +206,7 @@ Zino uses no push service. `data/Notifier.kt` asks Android's JobScheduler to run
 3. show notifications,
 4. disconnect.
 
-Message notifications never say who sent the message or what it says. Only messages written since the last check count, so messages opened again after an update don't show up as new, and none from muted people.
+Message notifications never say who sent the message or what it says. A sensitive post only shows as "Sensitive content". Only messages written since the last check count, so messages opened again after an update don't show up as new, and none from muted people.
 
 **Every account.** `ZinoApp.checkAllAccounts` runs the check for the account in use and, side by side, for each other signed-in account through a short-lived `Core` of its own, closed afterwards. Each account has its own summary and message notifications, so one can't replace another's. With more than one account, each notification names its account, and tapping one switches to that account first (`Notifier.EXTRA_ACCOUNT`).
 
@@ -224,7 +224,7 @@ Message notifications never say who sent the message or what it says. Only messa
 |---|---|---|
 | Write a post | `widget/ComposeWidget.kt` | A pill with Zino's logo and a pencil, on a see-through background, that opens a new post |
 | Wallet | `widget/WalletWidget.kt` | The last balance the wallet gave, when, and an eye button that hides it. Tapping opens the Wallet tab. |
-| Following | `widget/FeedWidget.kt` | The newest 20 stored posts from people you follow, without muted ones. Tapping a post opens it; the pencil writes a post. |
+| Following | `widget/FeedWidget.kt` | The newest 20 stored posts from people you follow, without muted ones; a post marked sensitive only says so. Tapping a post opens it; the pencil writes a post. |
 
 - **Redrawing.** `Widgets.update` (in `widget/Widgets.kt`) redraws them all when the app goes to the background, when the account changes, when the wallet answers or is removed, and after each background check.
 - **The balance** is saved in the account's settings by `Wallet` each time the wallet answers `get_balance`, since asking the wallet means relays and a wait. Hiding it is a setting of the widgets, not of an account.

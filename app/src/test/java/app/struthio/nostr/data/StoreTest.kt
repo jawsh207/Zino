@@ -1,6 +1,8 @@
 package app.struthio.nostr.data
 
 import org.robolectric.RuntimeEnvironment
+import app.struthio.nostr.R
+import app.struthio.nostr.str
 import app.struthio.nostr.core.Draft
 import app.struthio.nostr.core.Event
 import app.struthio.nostr.core.Keys
@@ -473,5 +475,17 @@ class StoreTest {
         assertEquals(listOf(fine), store.insert(listOf(big to "wss://r", fine to "wss://r")))
         store.dropTooBig()
         assertEquals(700_000, store.event(fine.id)?.content?.length)
+    }
+
+    @Test
+    fun aNotificationDoesNotGiveAwayASensitivePost() {
+        app.struthio.nostr.Texts.use(RuntimeEnvironment.getApplication())
+        val warning = listOf("content-warning", "NSFW")
+        val mine = alice.signNow(Draft(alice.pubkey, 100, Kind.NOTE, listOf(warning), "my secret"))
+        val reply = { tags: List<List<String>> -> bob.signNow(Draft(bob.pubkey, 101, Kind.NOTE, tags, "their secret")) }
+        val covered = Alert(reply(listOf(warning)), bob.pubkey, 0, "", alice.pubkey, post = mine)
+        assertEquals(str(R.string.sensitive_content), covered.detail)
+        assertEquals(str(R.string.sensitive_content), covered.about)
+        assertEquals("their secret", Alert(reply(emptyList()), bob.pubkey, 0, "", alice.pubkey).detail)
     }
 }

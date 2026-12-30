@@ -29,6 +29,7 @@ import android.widget.RemoteViewsService
 import app.struthio.nostr.MainActivity
 import app.struthio.nostr.R
 import app.struthio.nostr.Shortcuts
+import app.struthio.nostr.core.isSensitive
 import app.struthio.nostr.core.Entity
 import app.struthio.nostr.core.Event
 import app.struthio.nostr.core.Hex
@@ -194,9 +195,10 @@ private class FeedList(private val context: Context) : RemoteViewsService.Remote
     /**
      * A post as one short piece of text: mentions become names, pictures and videos drop out
      * (named only when there's nothing else), and quoted posts are left out. Articles show their
-     * title.
+     * title. A post marked sensitive only says so, as anyone near the phone can see the widget.
      */
     private fun preview(event: Event, name: (String) -> String): String {
+        if (isSensitive(event)) return str(R.string.sensitive_content)
         if (event.kind == Kind.ARTICLE) titleOf(event)?.let { return it }
         // A voice message's content is only the recording's address.
         if (event.kind == Kind.VOICE) return str(R.string.voice_message)
