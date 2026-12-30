@@ -115,7 +115,8 @@ class WebSocket(
                     attempt.tcpNoDelay = true
                     attempt.connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MS)
                     if (won.compareAndSet(false, true)) results.put(Result.success(attempt)) else attempt.close()
-                } catch (e: IOException) {
+                } catch (e: Exception) {
+                    // Anything at all: an error left uncaught on this thread would close the app.
                     runCatching { attempt.close() }
                     results.put(Result.failure(e))
                 }

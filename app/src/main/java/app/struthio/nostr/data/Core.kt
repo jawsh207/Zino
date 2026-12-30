@@ -1177,7 +1177,7 @@ class Core(
 
     /**
      * Signs and publishes to our write relays, finishing when the first one accepts. Reaching the
-     * read relays of everyone tagged (NIP-65) happens afterwards, so it never holds anything up.
+     * read relays of everyone tagged (NIP-65) in a post or reaction happens afterwards, so it never holds anything up.
      * Leaving a screen can't stop a note that is already signed.
      */
     suspend fun publish(draft: Draft, extraRelays: Set<String> = emptySet()): Event {
@@ -1208,8 +1208,7 @@ class Core(
             false
         }
         val tagged = draft.tags.values("p").distinct().filter(Hex::isKey).take(20)
-        // A list only names people; it isn't addressed to them, so it doesn't go to their inboxes.
-        if (!queued && tagged.isNotEmpty() && draft.kind !in Kind.SETS) scope.launch { runCatching { reachTagged(event, tagged, own) } }
+        if (!queued && tagged.isNotEmpty() && draft.kind in Kind.ADDRESSED) scope.launch { runCatching { reachTagged(event, tagged, own) } }
         return event
     }
 

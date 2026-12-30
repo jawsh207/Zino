@@ -25,6 +25,7 @@ import app.struthio.nostr.R
 import app.struthio.nostr.ZinoApp
 import app.struthio.nostr.core.cut
 import app.struthio.nostr.core.Nip19
+import app.struthio.nostr.net.AppLog
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -128,15 +129,18 @@ object Notifier {
             return
         }
         for (alert in alerts) {
-            val id = alert.event.id.hashCode() and 0x7fffffff or 0x1000
-            manager.notify(
-                id,
-                styled(ACTIVITY)
-                    .setContentTitle(alert.headline(name(alert.actor)))
-                    .setContentText(alert.detail.cut(200))
-                    .setContentIntent(open(context, id, alert.target, account))
-                    .build(),
-            )
+            // One that can't be shown mustn't stop the others, or the whole check, every time.
+            runCatching {
+                val id = alert.event.id.hashCode() and 0x7fffffff or 0x1000
+                manager.notify(
+                    id,
+                    styled(ACTIVITY)
+                        .setContentTitle(alert.headline(name(alert.actor)))
+                        .setContentText(alert.detail.cut(200))
+                        .setContentIntent(open(context, id, alert.target, account))
+                        .build(),
+                )
+            }.onFailure { AppLog.add("could not show a notification: ${it.javaClass.simpleName}") }
         }
     }
 

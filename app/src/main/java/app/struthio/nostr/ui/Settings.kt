@@ -418,7 +418,7 @@ fun SettingsScreen() {
             text = { SelectionContainer { Text(key, style = MaterialTheme.typography.bodySmall) } },
             confirmButton = {
                 TextButton({
-                    context.copy(key)
+                    context.copy(key, secret = true)
                     nav.say(str(R.string.private_key_copied_clear_your_clipboard))
                 }) { Text(str(R.string.copy)) }
             },
@@ -791,7 +791,7 @@ private fun KeyBackupDialog(onClose: () -> Unit) {
                 ) { Text(if (busy) str(R.string.encrypting) else str(R.string.encrypt)) }
             } else {
                 TextButton({
-                    context.copy(sealed)
+                    context.copy(sealed, secret = true)
                     nav.say(str(R.string.encrypted_backup_copied))
                 }) { Text(str(R.string.copy)) }
             }
@@ -956,7 +956,7 @@ private fun RemoteSignInSheet(onDismiss: () -> Unit) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QrImage(connectUri) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton({
-                    context.copy(connectUri)
+                    context.copy(connectUri, secret = true)
                     nav.say(str(R.string.link_copied))
                 }) { Text(str(R.string.copy_link)) }
                 OutlinedButton({

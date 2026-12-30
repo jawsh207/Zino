@@ -361,4 +361,19 @@ class StoreTest {
         assertTrue(java.io.File(path).length() < full / 4)
         assertEquals(0L, store.compactIfWasteful(minFree = 1))
     }
+
+    @Test
+    fun aChatWithSomethingThatIsNotAKeyIsLeftOut() {
+        val good = roomKey(setOf(alice.pubkey, bob.pubkey))
+        store.addDm(Dm("1".repeat(64), good, bob.pubkey, 100, "hi"))
+        store.addDm(Dm("2".repeat(64), roomKey(setOf(alice.pubkey, "hello")), bob.pubkey, 200, "boo"))
+        assertEquals(listOf(good), store.rooms(alice.pubkey).map { it.key })
+        assertEquals(setOf(good), store.unreadRooms(alice.pubkey, 0).keys)
+    }
+
+    @Test
+    fun aReactionToSomethingThatIsNotAPostHasNothingToOpen() {
+        insert(event(bob, Kind.REACTION, 100, "+", listOf(listOf("e", "nonsense"), listOf("p", alice.pubkey))))
+        assertNull(store.alerts(alice.pubkey, emptySet(), 10).single().target)
+    }
 }

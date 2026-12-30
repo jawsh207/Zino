@@ -538,4 +538,36 @@ class ProtocolTest {
         val signer = LocalSigner(Keys.generate())
         return signer.signNow(Draft(signer.pubkey, 1700000000, kind, tags, content))
     }
+
+    @Test
+    fun onlyUsableShapesAreTaken() {
+        assertEquals(2f, aspectOf("800x400"))
+        listOf(null, "", "800", "NaNx5", "5xNaN", "0x100", "100x0", "-5x5", "Infinityx5", "5xInfinity", "1x2x3").forEach { assertNull(it, aspectOf(it)) }
+        val signer = LocalSigner(Keys.generate())
+        val note = signer.signNow(
+            Draft(signer.pubkey, 1, Kind.NOTE, listOf(listOf("imeta", "url https://a.example/p.png", "m image/png", "dim NaNx5")), "https://a.example/p.png"),
+        )
+        assertNull(noteImages(note).single().aspect)
+    }
+
+    @Test
+    fun aChatHoldsOnlyRealKeys() {
+        val other = "b".repeat(64)
+        val rumor = Draft("a".repeat(64), 1, Kind.DM, listOf(listOf("p", other), listOf("p", "hello"), listOf("p", "")), "hi")
+        assertEquals(setOf("a".repeat(64), other), roomOf(rumor))
+    }
+
+    @Test
+    fun relayAddressesAreCheckedAndKeepTheirPath() {
+        assertEquals("wss://relay.example", normalizeRelay(" WSS://Relay.Example/ "))
+        assertEquals("wss://relay.example:7777/Inbox/AbC?t=Xy", normalizeRelay("wss://Relay.example:7777/Inbox/AbC?t=Xy"))
+        assertEquals("wss://[::1]:80", normalizeRelay("wss://[::1]:80"))
+        listOf("wss://relay.example:99999", "wss://relay.example:0", "wss://relay.example:abc", "ws://relay.example", "wss://", "wss://a b.example").forEach { assertNull(it, normalizeRelay(it)) }
+    }
+
+    @Test
+    fun onlyPostsGoToTheInboxesOfThoseTagged() {
+        assertTrue(Kind.ADDRESSED.containsAll(listOf(Kind.NOTE, Kind.COMMENT, Kind.REACTION, Kind.REPOST, Kind.HIGHLIGHT)))
+        assertTrue(listOf(Kind.MUTES, Kind.FOLLOWS, Kind.REPORT, Kind.FOLLOW_SET, Kind.BOOKMARKS).none { it in Kind.ADDRESSED })
+    }
 }

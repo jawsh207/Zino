@@ -118,6 +118,12 @@ object Kind {
     /** Everything that shows as a post of its own in feeds. */
     val POSTS = listOf(NOTE, POLL, PICTURE, VIDEO, SHORT_VIDEO, EDITABLE_VIDEO, EDITABLE_SHORT_VIDEO, ARTICLE, HIGHLIGHT, VOICE)
 
+    /**
+     * Kinds that speak to the people they tag, so they're also sent to those people's inboxes. Mute
+     * lists, follow lists and reports only name people, who shouldn't be handed them.
+     */
+    val ADDRESSED: Set<Int> = (POSTS + COMMENTS + listOf(REPOST, GENERIC_REPOST, REACTION)).toSet()
+
     /** Kinds Zino draws itself; anything else gets an "Open in another app" button (NIP-89). */
     val DRAWN: Set<Int> = (POSTS + COMMENTS + listOf(REPOST, GENERIC_REPOST)).toSet()
 

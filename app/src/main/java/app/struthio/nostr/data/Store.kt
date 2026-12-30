@@ -100,7 +100,8 @@ data class Alert(
     val target: String?
         get() = when (event.kind) {
             Kind.NOTE, Kind.COMMENT, Kind.VOICE_REPLY, Kind.HIGHLIGHT -> event.id
-            else -> event.tags.values("e").lastOrNull()
+            // Checked, as anyone can write anything in a tag, and a link can only be made to a real id.
+            else -> event.tags.values("e").lastOrNull()?.takeIf(Hex::isKey)
         }
 
     /** The notification's title, like "Alice reacted 💜". */
@@ -840,6 +841,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
         ).use {
             while (it.moveToNext()) {
                 val dm = it.dm()
+                if (!isRoom(dm.room)) continue
                 out += Room(dm.room, dm.room.split(',').filter { p -> p != me }, dm, it.getString(7))
             }
         }
@@ -883,7 +885,7 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
             """SELECT d.room, COUNT(*) FROM dms d LEFT JOIN reads r ON r.key='room:' || d.room
                WHERE d.sender != ? AND d.created_at > ? AND d.created_at > COALESCE(r.at, 0) GROUP BY d.room""",
             arrayOf(me, since.toString()),
-        ).use { while (it.moveToNext()) out[it.getString(0)] = it.getInt(1) }
+        ).use { while (it.moveToNext()) if (isRoom(it.getString(0))) out[it.getString(0)] = it.getInt(1) }
         return out
     }
 
@@ -1018,6 +1020,9 @@ class Store(context: Context, name: String = "struthio.db") : SQLiteOpenHelper(c
 
 /** The key a conversation is stored under: its members, sorted. */
 fun roomKey(members: Set<String>) = members.sorted().joinToString(",")
+
+/** True if everyone in this room is a real key. Older versions stored whatever a message named. */
+private fun isRoom(key: String) = key.split(',').all(Hex::isKey)
 
 /** True if this is a 64-character hex key. */
 fun isHexKey(s: String?) = Hex.isKey(s)

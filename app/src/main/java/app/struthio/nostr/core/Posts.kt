@@ -19,13 +19,6 @@ fun imetas(event: Event): List<Map<String, List<String>>> = event.tags.filter { 
 /** The first non-blank value for [name] in an imeta tag. */
 private fun Map<String, List<String>>.one(name: String) = this[name]?.firstOrNull()?.takeIf { it.isNotBlank() }
 
-/** Width over height from a `dim` like 1920x1080, or null. */
-private fun aspectOf(dim: String?): Float? {
-    val parts = dim?.split('x')?.mapNotNull { it.trim().toFloatOrNull() } ?: return null
-    if (parts.size != 2 || parts[1] <= 0f) return null
-    return parts[0] / parts[1]
-}
-
 /** The address of an addressable event, as used in `a` tags and naddr links: `kind:pubkey:d`. */
 fun addressOf(event: Event): String = "${event.kind}:${event.pubkey}:${event.tags.value("d").orEmpty()}"
 

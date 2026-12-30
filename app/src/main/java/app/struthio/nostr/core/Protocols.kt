@@ -246,6 +246,16 @@ private val IMAGE_EXT = Regex(""".*\.(jpe?g|png|webp|gif|avif|heic|heif|bmp)([?#
 /** An image or video address, with its shape and blurred preview (blurhash) if the post gives them. */
 data class Media(val url: String, val aspect: Float?, val blurhash: String? = null)
 
+/**
+ * Width over height from a `dim` value like "800x600", or null if it isn't a usable shape. Anyone can
+ * write anything there, and a size of "NaN" or 0 would crash the screen drawing it.
+ */
+fun aspectOf(dim: String?): Float? {
+    val sides = dim?.split('x')?.map { it.trim().toFloatOrNull() ?: return null } ?: return null
+    if (sides.size != 2 || !(sides[0] > 0f) || !(sides[1] > 0f)) return null
+    return (sides[0] / sides[1]).takeIf { it.isFinite() && it > 0f }
+}
+
 /** Images in a note: NIP-92 imeta first, then URLs that look like images. */
 fun noteImages(event: Event): List<Media> {
     val meta = HashMap<String, Triple<String?, Float?, String?>>()
@@ -263,10 +273,7 @@ fun noteImages(event: Event): List<Media> {
                 "url" -> url = value
                 "m" -> mime = value
                 "blurhash" -> blurhash = value.trim().takeIf { it.isNotEmpty() }
-                "dim" -> {
-                    val (w, h) = value.split('x').map { it.toFloatOrNull() }.let { it.getOrNull(0) to it.getOrNull(1) }
-                    if (w != null && h != null && h > 0f) aspect = w / h
-                }
+                "dim" -> aspect = aspectOf(value)
             }
         }
         url?.let { meta[it] = Triple(mime, aspect, blurhash) }
@@ -462,10 +469,17 @@ fun parseRelayList(event: Event): RelayList {
  * a wss:// address.
  */
 fun normalizeRelay(url: String): String? {
-    val u = url.trim().trimEnd('/').lowercase()
-    if (!u.startsWith("wss://") || u.length < 9) return null
-    if (u.any { it.isWhitespace() }) return null
-    return u
+    val u = url.trim().trimEnd('/')
+    if (!u.startsWith("wss://", ignoreCase = true) || u.any { it.isWhitespace() }) return null
+    val rest = u.substring(6)
+    val end = rest.indexOfAny(charArrayOf('/', '?', '#')).let { if (it < 0) rest.length else it }
+    // Only the host ignores case: a path can hold a name or a token that doesn't.
+    val host = rest.substring(0, end).lowercase()
+    if (host.length < 3) return null
+    // Connecting to a port that can't exist fails in a way Java doesn't call a network error.
+    val port = host.substringAfterLast(']').substringAfter(':', "")
+    if (port.isNotEmpty() && port.toIntOrNull() !in 1..65535) return null
+    return "wss://" + host + rest.substring(end)
 }
 
 /** A relay's NIP-11 document. Every field is optional, so null means the relay didn't say. */
@@ -705,14 +719,13 @@ data class FileMessage(
 fun parseFileMessage(rumor: Draft): FileMessage? {
     if (rumor.kind != Kind.FILE_DM) return null
     if (rumor.tags.value("encryption-algorithm") != "aes-gcm") return null
-    val dim = rumor.tags.value("dim")?.split('x')?.mapNotNull { it.toFloatOrNull() }
     return FileMessage(
         rumor.content.trim().takeIf { it.startsWith("https://") } ?: return null,
         rumor.tags.value("file-type") ?: "application/octet-stream",
         rumor.tags.value("decryption-key") ?: return null,
         rumor.tags.value("decryption-nonce") ?: return null,
         rumor.tags.value("x"),
-        dim?.takeIf { it.size == 2 && it[1] > 0f }?.let { it[0] / it[1] },
+        aspectOf(rumor.tags.value("dim")),
     )
 }
 
@@ -726,7 +739,7 @@ fun fileFromJson(json: String): FileMessage? = runCatching {
     val o = JSONObject(json)
     FileMessage(
         o.getString("url"), o.getString("type"), o.getString("key"), o.getString("nonce"),
-        o.optString("hash").takeIf { it.isNotEmpty() }, o.optDouble("aspect", 0.0).toFloat().takeIf { it > 0f },
+        o.optString("hash").takeIf { it.isNotEmpty() }, o.optDouble("aspect", 0.0).toFloat().takeIf { it.isFinite() && it > 0f },
     )
 }.getOrNull()
 
@@ -921,8 +934,11 @@ fun trustedNetwork(me: String, follows: Set<String>, theirLists: Collection<Coll
 fun reportTags(event: Event, type: String): Tags =
     listOf(listOf("p", event.pubkey, type), listOf("e", event.id, type))
 
-/** Everyone in a private chat: the sender and everyone the message is addressed to (NIP-17). */
-fun roomOf(rumor: Draft): Set<String> = (rumor.tags.values("p") + rumor.pubkey).toSet()
+/**
+ * Everyone in a private chat: the sender and everyone the message is addressed to (NIP-17). Tags that
+ * aren't keys are left out, as a chat with one in it couldn't be shown.
+ */
+fun roomOf(rumor: Draft): Set<String> = (rumor.tags.values("p").filter(Hex::isKey) + rumor.pubkey).toSet()
 
 /** Strings as a JSON array. */
 fun jsonStrings(values: Collection<String>): JSONArray = JSONArray().also { a -> values.forEach { a.put(it) } }

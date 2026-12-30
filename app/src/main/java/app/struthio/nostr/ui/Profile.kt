@@ -65,6 +65,8 @@ import app.struthio.nostr.core.Identity
 import app.struthio.nostr.core.PaymentTarget
 import app.struthio.nostr.core.Status
 import android.content.ClipData
+import android.content.ClipDescription
+import android.os.PersistableBundle
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
@@ -144,9 +146,11 @@ private val ProfileTab.emptyText: String
         },
     )
 
-/** Copies text to the clipboard. */
-fun Context.copy(text: String) {
-    (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Zino", text))
+/** Copies text to the clipboard. A [secret] is marked as one, so Android doesn't show it in its preview. */
+fun Context.copy(text: String, secret: Boolean = false) {
+    val clip = ClipData.newPlainText("Zino", text)
+    if (secret) clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
 }
 
 /**

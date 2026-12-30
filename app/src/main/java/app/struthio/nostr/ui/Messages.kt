@@ -616,6 +616,9 @@ private fun DateDivider(createdAt: Long) {
     )
 }
 
+/** Wide enough for a chat bubble on any phone; the full picture is only needed when it's saved. */
+private const val CHAT_IMAGE_PX = 1080
+
 /** Decrypted only in memory, and only when the bubble is on screen. */
 @Composable
 private fun EncryptedImage(file: FileMessage) {
@@ -624,7 +627,10 @@ private fun EncryptedImage(file: FileMessage) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val data = core.openFile(file)
-                BitmapFactory.decodeByteArray(data, 0, data.size)?.asImageBitmap()
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+                val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, CHAT_IMAGE_PX) }
+                BitmapFactory.decodeByteArray(data, 0, data.size, options)?.asImageBitmap()
             }.getOrNull()
         }
     }

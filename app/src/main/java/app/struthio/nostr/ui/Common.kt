@@ -161,8 +161,7 @@ private object Images {
     fun decode(file: java.io.File, widthPx: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= widthPx) sample *= 2
+        val sample = sampleSize(bounds.outWidth, bounds.outHeight, widthPx)
         val options = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.RGB_565
@@ -170,6 +169,20 @@ private object Images {
         return BitmapFactory.decodeFile(file.path, options)
     }
 }
+
+/**
+ * How much to shrink a picture by while reading it (a power of two): to about [widthPx] wide, and
+ * further if it would still be too big to draw. Android closes the app over a bitmap past 100 MB,
+ * which a narrow picture tens of thousands of pixels tall reaches while being tiny to download.
+ */
+internal fun sampleSize(width: Int, height: Int, widthPx: Int): Int {
+    var sample = 1
+    while (width / (sample * 2) >= widthPx || (width / sample).toLong() * (height / sample) > MAX_PIXELS) sample *= 2
+    return sample
+}
+
+/** At four bytes each, just under what Android will draw. */
+private const val MAX_PIXELS = 24_000_000L
 
 /** A picture from the web, loading in the background; null until it's ready. */
 @Composable
