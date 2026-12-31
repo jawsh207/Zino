@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Plays the video of one note in the app, read-only. Publishes nothing.
 set -u
+REAL=$(command -v adb)
+adb() { timeout 60 "$REAL" "$@" </dev/null; }
 mkdir -p smoke
 PKG=app.struthio.nostr
 NOTE=nostr:nevent1qqs954z5d379u7ytmgattcrvpqklrff7te09rplve2q0vt7ajgf5k2spp4mhxue69uhkummn9ekx7mqzyre8t2eh6e8khcphn2zuu4ekqc8pvjcndgyv0u083h4xxw46mp9lux9u5d0
@@ -31,14 +33,12 @@ adb logcat -c; tap "Play video"
 for s in 1 2 3 4 5 6; do adb exec-out screencap -p > smoke/play$s.png; texts "after $s"; done
 adb logcat -d | grep -E 'MediaPlayer|GenericSource|FATAL|NuPlayer.*(start|EOS|error)' | grep -v 'MediaPlayer: 	at' | cut -c1-200 | head -20 | sed 's/^/LOGV /'
 # with no connection it has to fail, say so, and offer another try that then works
-adb shell pm clear --cache-only $PKG >/dev/null 2>&1
+echo "STEP offline part"
 adb shell am force-stop $PKG; sleep 1
 adb shell am start -a android.intent.action.VIEW -d "$NOTE" "$PKG" >/dev/null; sleep 14
 adb shell svc wifi disable; adb shell svc data disable; sleep 4
-tap "Play video"; sleep 25; texts "offline"
+tap "Play video"; for s in 1 2 3 4; do sleep 12; texts "offline $s"; done
 adb shell svc wifi enable; adb shell svc data enable; sleep 12
-tap "Retry"; for s in 1 2 3; do texts "retried $s"; done
-python3 - <<'PY'
-# how much of the picture changed while playing: a playing video isn't the black card
-import subprocess
-PY
+adb logcat -c; tap "Retry"; for s in 1 2 3; do texts "retried $s"; done
+adb logcat -d | grep -E "GenericSource|MediaPlayer: Error|FATAL" | cut -c1-200 | head | sed "s/^/LOGV retry /"
+exit 0
