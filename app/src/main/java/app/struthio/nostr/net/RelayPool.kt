@@ -104,12 +104,25 @@ class Subscription internal constructor(
 /**
  * A relay's answer to a post: accepted or not, and its message. [maybeSent] is true when it wasn't
  * accepted but may have arrived all the same, as when the connection dropped before the answer.
+ * [refused] is true when every relay looked at it and said no, so that waiting won't help.
  */
-data class PublishResult(val ok: Boolean, val message: String, val retryable: Boolean = false, val maybeSent: Boolean = false) {
+data class PublishResult(
+    val ok: Boolean,
+    val message: String,
+    val retryable: Boolean = false,
+    val maybeSent: Boolean = false,
+    val refused: Boolean = false,
+) {
     companion object {
         /** Answers that mean "not now" rather than "no": trying again later may work (NIP-01). */
         fun meansLater(message: String) =
             message.startsWith("rate-limited:") || message.startsWith("error:") || message == RESTING
+        /**
+         * True for a plain "no" from one relay: not "later", not a connection that failed, and not a
+         * sign-in it asked for that the signer couldn't give just then, as from the background.
+         */
+        fun meansNo(result: PublishResult) =
+            !result.ok && !result.retryable && !meansLater(result.message) && "auth-required" !in result.message
         /** What a post to a relay left alone for now gets for an answer. */
         val RESTING get() = words("This relay is unavailable for now.")
     }
@@ -391,6 +404,7 @@ class RelayPool(
                             pending.values.first().getCompleted().message.ifBlank { words("No relay accepted this.") },
                         retryable = later,
                         maybeSent = pending.values.any { !it.isCompleted || it.getCompleted().maybeSent },
+                        refused = !silent && pending.values.all { PublishResult.meansNo(it.getCompleted()) },
                     ),
                 )
             }

@@ -1492,7 +1492,7 @@ class Core(
      * Tries again to send everything waiting, through [via]. When an event still can't go and no
      * relay is connected, the phone is likely still offline, so it stops there. When others are
      * connected, only that event's relays are down, so it waits and the rest go ahead. Events
-     * relays refuse outright are given up on, and so is anything still unsent after a few days. A reply
+     * every one of its relays refuses are given up on, and so is anything still unsent after a few days. A reply
      * that goes out then also goes to the inboxes of the people it tags, as it would have right away.
      */
     suspend fun sendWaiting(via: RelayPool = pool) {
@@ -1507,7 +1507,8 @@ class Core(
                 for ((event, relays) in store.outgoing()) {
                     if (event.id in inFlight) continue
                     val result = via.publishFirst(event, relays)
-                    if (!result.ok && result.retryable) {
+                    // One relay's no isn't the end while others haven't had their say.
+                    if (!result.ok && !result.refused) {
                         // One dead relay mustn't hold up everything behind it for days.
                         if (via.anyLive) continue else break
                     }
@@ -1678,7 +1679,7 @@ class Core(
     suspend fun reply(parent: Event, text: String, media: List<Upload> = emptyList()): Event {
         val (body, imeta) = withMedia(text, media)
         val (content, extra) = prepareContent(body)
-        val (kind, tags) = replyTags(parent, hintFor(parent.id), me)
+        val (kind, tags) = replyTags(parent, hintFor(parent.id), me, extra.values("p"))
         return publish(Draft(author(), nowSeconds(), kind, (tags + extra).distinct() + imeta, content))
     }
 
@@ -2296,15 +2297,16 @@ class Core(
         val json = rumor.toJson()
         // Everyone's copy is sealed and in the outbox before the first goes out, so a message that's cut
         // off still reaches the whole room, and isn't written again for those who had it.
-        val wraps = targets.map { (recipient, relays) -> wrapFor(json, recipient, active) to relays.toSet() }
+        val wraps = targets.map { (recipient, relays) -> Triple(recipient, wrapFor(json, recipient, active), relays.toSet()) }
         val ownCopy = wrapFor(json, active.pubkey, active)
         val inbox = mine.toSet()
-        wraps.forEach { (wrap, relays) -> hold(wrap, relays) }
+        wraps.forEach { (_, wrap, relays) -> hold(wrap, relays) }
         hold(ownCopy, inbox)
         currentCoroutineContext()[HeldText]?.safe?.invoke()
         var delivered = false
         var kept = false
-        for ((wrap, relays) in wraps) {
+        val missed = ArrayList<String>()
+        for ((recipient, wrap, relays) in wraps) {
             val result = pool.publishFirst(wrap, relays)
             AppLog.add("message to ${relays.joinToString(" ")}: " + if (result.ok) "accepted" else "failed ${result.message}")
             delivered = result.ok || delivered
@@ -2314,12 +2316,15 @@ class Core(
                 kept = true
             } else {
                 letGo(wrap)
+                if (!result.ok) missed += recipient
             }
         }
         if (others.isNotEmpty() && !delivered && !kept) {
             letGo(ownCopy)
             throw UserError(str(R.string.the_message_could_not_be_delivered))
         }
+        // In a group it can reach some and not others. A reaction isn't worth interrupting for.
+        if (missed.isNotEmpty() && kind != Kind.REACTION) notices.tryEmit(str(R.string.x_didn_t_get_the_message, missed.joinToString(", ") { displayName(it) }))
         if (others.isEmpty()) {
             // A note to yourself has no one else to reach, so your own inbox has to take it.
             val result = pool.publishFirst(ownCopy, inbox)

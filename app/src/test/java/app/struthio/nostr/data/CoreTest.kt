@@ -1,5 +1,6 @@
 package app.struthio.nostr.data
 
+import app.struthio.nostr.core.replyTags
 import app.struthio.nostr.core.Nip19
 import app.struthio.nostr.R
 import app.struthio.nostr.core.Draft
@@ -401,5 +402,18 @@ class CoreTest {
         delay(500)
         assertTrue(next.prefs.getLong("alerts_read", 0) <= nowSeconds())
         next.close()
+    }
+
+    @Test
+    fun aBusyThreadStillReachesWhoYouAnswerAndWhoYouName() {
+        val crowd = (0 until 40).map { it.toString(16).padStart(64, '0') }
+        val post = bob.signNow(Draft(bob.pubkey, 2, Kind.NOTE, crowd.map { listOf("p", it) }, "hi all"))
+        val named = LocalSigner(Keys.generate())
+        for ((who, relay) in listOf(bob to "wss://bob.example", named to "wss://named.example")) {
+            core.store.insert(listOf(who.signNow(Draft(who.pubkey, 1, Kind.RELAYS, listOf(listOf("r", relay, "read")), "")) to "wss://relay.example"))
+        }
+        val tags = replyTags(post, "", alice.pubkey, listOf(named.pubkey)).second
+        val reply = alice.signNow(Draft(alice.pubkey, 3, Kind.NOTE, tags, "hello"))
+        assertEquals(setOf("wss://bob.example", "wss://named.example"), core.inboxesFor(reply, emptySet()))
     }
 }

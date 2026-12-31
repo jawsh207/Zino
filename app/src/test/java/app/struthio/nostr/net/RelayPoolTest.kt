@@ -279,6 +279,18 @@ class PublishRetryTest {
     }
 
     @Test
+    fun onlyANoFromEveryRelayIsFinal() = runBlocking {
+        val no = answering(false, "blocked: no")
+        val wantsSignIn = answering(false, "auth-required: sign in first")
+        val closedPort = ServerSocket(0).run { close(); localPort }
+        assertTrue(pool.publishFirst(note(), setOf(no.url), timeoutMs = 3000).refused)
+        assertFalse(pool.publishFirst(note(), setOf(no.url, "ws://127.0.0.1:$closedPort"), timeoutMs = 1500).refused)
+        assertFalse(pool.publishFirst(note(), setOf(no.url, wantsSignIn.url), timeoutMs = 3000).refused)
+        no.close()
+        wantsSignIn.close()
+    }
+
+    @Test
     fun oneBlockedEventDoesNotStopTheNext() = runBlocking {
         val relay = answering(false, "blocked: spam")
         pool.publishFirst(note(), setOf(relay.url), timeoutMs = 3000)

@@ -152,7 +152,7 @@ Everything sent through `Core.publish` or `deliver` goes in the `outbox` table a
 - every two minutes while the app is open and something is waiting,
 - and during each background notification check.
 
-If an event still can't go and no relay is connected, it stops there, since the phone is likely offline. If other relays are connected, only that event waits and the rest go ahead. A reply or reaction sent this way also goes to the inboxes of the people it tags, and stays in the table until it has. Events that relays refuse outright are given up on, and so is anything still unsent after three days: `Core.giveUp` takes a post back out of the app, puts its text back where it was written, and says so once Zino is open. The exact same signed event is sent each time, so a relay that got an earlier try keeps only one copy.
+If an event still can't go and no relay is connected, it stops there, since the phone is likely offline. If other relays are connected, only that event waits and the rest go ahead. A reply or reaction sent this way also goes to the inboxes of the people it tags, and stays in the table until it has. Events that every one of their relays refuses (not one that's offline, or wants a sign-in the signer can't give from the background) are given up on, and so is anything still unsent after three days: `Core.giveUp` takes a post back out of the app, puts its text back where it was written, and says so once Zino is open. The exact same signed event is sent each time, so a relay that got an earlier try keeps only one copy.
 
 ## Private messages
 

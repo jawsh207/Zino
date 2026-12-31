@@ -96,7 +96,7 @@ fun threadOrder(all: List<Event>, rootId: String): List<Pair<Event, Int>> {
 }
 
 /** Tags for a reply: NIP-10 (and NIP-14's subject) under a kind 1 note, NIP-22 for anything else. */
-fun replyTags(parent: Event, hint: String, me: String? = null): Pair<Int, Tags> {
+fun replyTags(parent: Event, hint: String, me: String? = null, named: List<String> = emptyList()): Pair<Int, Tags> {
     val tags = ArrayList<List<String>>()
     if (parent.kind == Kind.NOTE) {
         val ref = threadRef(parent)
@@ -106,10 +106,12 @@ fun replyTags(parent: Event, hint: String, me: String? = null): Pair<Int, Tags> 
             tags += listOf("e", ref.root, hint, "root", ref.rootAuthor ?: "").dropLastWhile { it.isEmpty() }
             tags += listOf("e", parent.id, hint, "reply", parent.pubkey)
         }
-        // Some posts tag hundreds of people. Whoever wrote the one answered always hears of it; of the
-        // rest only so many do, and never you ([me]).
-        val others = parent.tags.values("p").filter { it != parent.pubkey }.distinct().take(MAX_COPIED)
-        (others + parent.pubkey).filter { it != me }.forEach { tags += listOf("p", it) }
+        // Some posts tag hundreds of people. Whoever wrote the one answered always hears of it, as does
+        // anyone [named] in the reply; of the rest only so many do, and never you ([me]). They come in that
+        // order, as a post is only taken to the inboxes of the first of them.
+        val first = (listOf(parent.pubkey) + named).distinct()
+        val others = parent.tags.values("p").filter { it !in first }.distinct().take(MAX_COPIED)
+        (first + others).filter { it != me }.forEach { tags += listOf("p", it) }
         // NIP-14: a reply keeps the subject of what it answers.
         subjectOf(parent.tags)?.let { tags += listOf("subject", replySubject(it)) }
         return Kind.NOTE to tags

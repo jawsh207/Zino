@@ -352,6 +352,7 @@
     <string name="word_to_join">To join</string>
     <string name="word_x_every_x_days">%1$s every %2$s days</string>
     <string name="x_boosted_your_post">%1$s boosted your post</string>
+    <string name="x_didn_t_get_the_message">Not delivered to %1$s: their relays refused it.</string>
     <string name="x_of_x_shares_were_paid">%1$s of %2$s shares were paid. Zapping again pays only the rest. %3$s</string>
     <string name="x_reacted_x">%1$s reacted %2$s</string>
     <string name="x_replied_to_you">%1$s replied to you</string>
