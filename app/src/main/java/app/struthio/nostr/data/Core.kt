@@ -6,6 +6,7 @@
  */
 package app.struthio.nostr.data
 
+import app.struthio.nostr.core.Mp4
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlinx.coroutines.currentCoroutineContext
@@ -2682,6 +2683,17 @@ class Core(
                         file.setLength(total)
                         file.seek(start)
                         file.write(tail)
+                    }
+                }
+                // The same flaw that keeps Android from playing a video keeps it from reading a still.
+                RandomAccessFile(part, "rw").use { file ->
+                    val flaws = Mp4.repairs(file.length()) { at, count ->
+                        file.seek(at)
+                        ByteArray(count).let { it.copyOf(file.read(it).coerceAtLeast(0)) }
+                    }
+                    flaws.forEach {
+                        file.seek(it)
+                        file.write(ByteArray(Mp4.FLAG_BYTES))
                     }
                 }
                 val frame = runCatching {

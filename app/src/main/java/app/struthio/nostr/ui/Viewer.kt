@@ -6,6 +6,9 @@
  */
 package app.struthio.nostr.ui
 
+import java.io.IOException
+import app.struthio.nostr.net.RepairedVideo
+import app.struthio.nostr.net.AppLog
 import app.struthio.nostr.str
 import app.struthio.nostr.R
 import android.content.Context
@@ -204,7 +207,16 @@ fun VideoCard(url: String, thumbnail: String? = null, aspect: Float = 16f / 9f, 
         contentAlignment = Alignment.Center,
     ) {
         when {
-            failed -> TextButton(openExternally) { Text(str(R.string.open_in_another_app), color = Color.White) }
+            failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(str(R.string.this_video_could_not_be_played), color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                Row {
+                    TextButton({
+                        loading = true
+                        failed = false
+                    }) { Text(str(R.string.retry), color = Color.White) }
+                    TextButton(openExternally) { Text(str(R.string.open_in_another_app), color = Color.White) }
+                }
+            }
             playing -> {
                 AndroidView(
                     factory = {
@@ -444,7 +456,8 @@ private class NetVideoView(context: Context, url: String) : FrameLayout(context)
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attributes)
         .setOnAudioFocusChangeListener { change -> if (change < 0 && isPlaying()) pause() }
         .build()
-    private var surface: Surface? = null
+    @Volatile private var surface: Surface? = null
+    private var repairing = false
     private var prepared = false
     private var released = false
     private var buffered = 0
@@ -477,8 +490,12 @@ private class NetVideoView(context: Context, url: String) : FrameLayout(context)
             videoHeight = h
             fit()
         }
-        player.setOnErrorListener { _, _, _ ->
-            if (!released) onFailed()
+        player.setOnErrorListener { _, what, extra ->
+            if (!released) {
+                AppLog.add("video on ${Uri.parse(url).host} failed: $what, $extra")
+                // One that never started may have a flaw that can be put right. That's tried once.
+                if (!prepared && !repairing) repair(url) else onFailed()
+            }
             true
         }
         player.setOnCompletionListener { if (!released) onFinished() }
@@ -486,6 +503,24 @@ private class NetVideoView(context: Context, url: String) : FrameLayout(context)
         worker.execute {
             try {
                 player.setDataSource(context, Uri.parse(url))
+                player.prepareAsync()
+            } catch (e: Exception) {
+                post { if (!released) onFailed() }
+            }
+        }
+    }
+
+    /** Starts over with the video's header put right, if that's what is wrong with it. */
+    private fun repair(url: String) {
+        repairing = true
+        worker.execute {
+            try {
+                val video = RepairedVideo.open(url) ?: throw IOException("nothing to repair")
+                AppLog.add("video on ${Uri.parse(url).host}: playing with its header repaired")
+                player.reset()
+                player.setAudioAttributes(attributes)
+                player.setDataSource(video)
+                surface?.let(player::setSurface)
                 player.prepareAsync()
             } catch (e: Exception) {
                 post { if (!released) onFailed() }

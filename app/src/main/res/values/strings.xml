@@ -276,6 +276,7 @@
     <string name="this_list_has_changed">This list has changed since you opened it. Check it, then save again.</string>
     <string name="this_list_uses_an_old_format">This list has private entries in an old format, so Zino will not change it. Save it again in an app that uses the new format first.</string>
     <string name="this_message_has_a_private_key">This message has a private key in it. Whoever reads it can control that account for good.</string>
+    <string name="this_video_could_not_be_played">This video couldn\'t be played.</string>
     <string name="this_zap_is_split">This zap is split between several people, and each share has its own invoice. Pay them one at a time.</string>
     <string name="time_now">now</string>
     <string name="time_x_days">%1$sd</string>

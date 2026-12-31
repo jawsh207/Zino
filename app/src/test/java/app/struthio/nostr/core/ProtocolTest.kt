@@ -666,4 +666,29 @@ class ProtocolTest {
         val items = galleryMedia(event(Kind.PICTURE, listOf(picture(1), picture(2), picture(3), picture(1)), ""))
         assertEquals(listOf("number 1", "number 2", "number 3"), items.map { it.alt })
     }
+
+    @Test
+    fun aFlagThatStopsAndroidPlayingAVideoIsFound() {
+        /** A box of an MP4 file. */
+        fun box(type: String, body: ByteArray) =
+            java.nio.ByteBuffer.allocate(8).putInt(8 + body.size).put(type.toByteArray()).array() + body
+        /** An MP4 whose ctts table starts with [head], its header after [before] bytes of video. */
+        fun video(head: ByteArray, before: Int): ByteArray {
+            val table = box("stts", ByteArray(8)) + box("ctts", head + ByteArray(12))
+            val track = box("trak", box("tkhd", ByteArray(84)) + box("mdia", box("minf", box("stbl", table))))
+            return box("ftyp", ByteArray(16)) + box("mdat", ByteArray(before)) + box("moov", box("mvhd", ByteArray(100)) + track)
+        }
+        /** What's found in a file held in memory. */
+        fun look(file: ByteArray) = Mp4.repairs(file.size.toLong()) { at, count -> file.copyOfRange(at.toInt(), minOf(at.toInt() + count, file.size)) }
+        val bad = video(byteArrayOf(0, 0, 0, 1), 5000)
+        val at = look(bad).single().toInt()
+        assertEquals(1, bad[at + 2].toInt())
+        bad.fill(0, at, at + Mp4.FLAG_BYTES)
+        assertTrue(look(bad).isEmpty())
+        // The version, before the flags, is left alone, and so is anything that isn't an MP4.
+        assertTrue(look(video(byteArrayOf(1, 0, 0, 0), 0)).isEmpty())
+        assertTrue(look("not a video at all, just text".toByteArray()).isEmpty())
+        assertTrue(look(ByteArray(0)).isEmpty())
+        assertTrue(look(video(byteArrayOf(0, 0, 0, 1), 0).copyOf(60)).isEmpty())
+    }
 }
